@@ -57,8 +57,10 @@ bytes of the agreed terms and the session's chain binding. Both SDKs check, offl
   proves nothing: anyone can sign a receipt with their own key under any key id;
 * a **retired** key counts only for receipts signed before it retired. The keys of the old
   Production account were retired on 2026-11-25, when production moved accounts and got new
-  keys. A receipt v0.2 signs its signing time (`agreed_at`), so one signed at or after the
-  retirement fails. A 0.1 receipt signs no time: it still passes, with a note saying so;
+  keys. Whenever the signed payload carries `agreed_at`, a receipt signed at or after the
+  retirement fails, whatever its version says. A v0.2 receipt (or one of an unknown version)
+  that signs no `agreed_at` fails. Only a 0.1 receipt, which signs no time, still passes,
+  with a note saying so;
 * the key is a **live** key. Sandbox receipts are signed with test keys that anyone can use,
   so they only count when you ask for them (`allow_test=True`, `{ allowTest: true }`,
   `valyzen verify --allow-test`);
@@ -80,13 +82,24 @@ bytes of the agreed terms and the session's chain binding. Both SDKs check, offl
     never used as evidence.
 
 Only `ok` / `result.ok` means all of that held. `status == "valid"` is the signature alone.
-`receipt_version` (`receiptVersion`) says which receipt version was signed.
+`receipt_version` (`receiptVersion`) says which receipt version was signed. Verification never
+raises or throws: input it cannot read at all gives `ok` false with one `receipt` check.
+
+Both SDKs read JSON the same strict way, so they give the same verdict on every input
+(`fixtures/attacks.json.gz` and `fixtures/canonical.json.gz` are checked by both suites).
+Signatures and headers must be strict base64url, and headers strict UTF-8 JSON (no NaN). Text
+with lone surrogates, nesting deeper than 256, and numbers beyond ±(2^53 − 1) are refused.
+After `JSON.parse`, JavaScript cannot tell 9007199254740993 (an integer that lost a digit) from
+1e308, so both SDKs refuse any number of that size. Receipts carry money as integer minor
+units, so no real receipt comes near the limit.
 
 **Settlement is not signed.** `hosted.settlement` (and `hosted.handoff`) are what the merchant
 reported after the agreement, outside the signature. The SDKs return the settlement as
 `settlement = {signed: False, evidence: "merchant_reported", data: …}`, and it never changes
-`ok`. The CLI prints it as "settlement merchant-reported, not covered by the signature", with
-any terminal control characters escaped.
+`ok`. Settlements deeper than 32 levels or larger than 10,000 values are reported as "present,
+too large or deep to show" instead of being copied. The CLI prints the settlement as
+"settlement merchant-reported, not covered by the signature". Control, format (zero-width,
+bidi, BOM, tag) and line or paragraph separator characters in any receipt text are escaped.
 
 ## Your limit stays yours
 

@@ -26,7 +26,23 @@
   the whole chain. `--save FILE` also writes `FILE.log.json`. `valyzen verify --partial` is
   new. Output shows the receipt version, notes and settlement, and escapes terminal control
   characters from receipts and the gateway.
-- JS `canonicalize` throws on NaN, ±Infinity and BigInt, as RFC 8785 and the Python SDK do.
+- **Strict, identical parsing in both SDKs** (from the independent verifier's attack list):
+  - Retired keys are checked against any signed `agreed_at`, whatever the version. A v0.2
+    receipt, or one of an unknown version, that signs no `agreed_at` fails on a retired key.
+  - Signatures and protected headers must be strict base64url (Python used to skip junk
+    characters). Headers must be strict UTF-8 JSON: NaN and Infinity are refused.
+  - `session_id` is compared as a string, by type. `chain_length` may be any integral
+    number (`12.0` has the same canonical bytes as `12`).
+  - RFC 3339 times take ASCII digits only.
+  - `canonicalize` / `canonical_bytes` refuse NaN, ±Infinity, BigInt, lone surrogates,
+    nesting deeper than 256, and every number beyond ±(2^53 − 1). The last rule is stricter
+    than Python's rfc8785, which allows large floats. It has to be: after `JSON.parse`,
+    JavaScript cannot tell those floats from integers that lost precision.
+  - Verification never raises or throws. Unreadable input gives `ok` false with a `receipt`
+    check. Settlement is copied within bounds (32 deep, 10,000 values, 100,000 characters),
+    otherwise reported as "present, too large or deep to show".
+  - The CLI also escapes Unicode format characters (Cf) and line/paragraph separators, and
+    never prints a traceback.
 
 ## 0.1.0 (2026-10-05)
 
