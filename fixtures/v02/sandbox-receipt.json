@@ -1,0 +1,328 @@
+{
+  "oanp_version": "0.1",
+  "library_version": "0.2.0",
+  "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+  "state": "agreed",
+  "enforcement": "arbitrated",
+  "fairness_profile": "valyzen/symmetric-w/v0.1",
+  "rules": {
+    "max_rounds": 5,
+    "round_timeout_seconds": 900,
+    "fairness_profile": "valyzen/symmetric-w/v0.1",
+    "audit_retention_days": 90,
+    "fair_band": "0.05"
+  },
+  "attested": {
+    "list_price": {
+      "amount_minor": 44900,
+      "currency": "USD"
+    },
+    "inclusion_values": {
+      "warranty": {
+        "amount_minor": 3900,
+        "currency": "USD"
+      },
+      "cable": {
+        "amount_minor": 1500,
+        "currency": "USD"
+      }
+    },
+    "t_target": {
+      "amount_minor": 40280,
+      "currency": "USD"
+    },
+    "source": "merchant catalogue: tenant ten_sandbox, sku DEMO-MONITOR-27; bundle reference 41900 USD minus extras W 1620 (merchant_policy utilities) = T_target 40280",
+    "captured_at": "2026-12-06T02:06:55Z"
+  },
+  "parties": {
+    "buyer": {
+      "agent_id": "valyzen-try",
+      "commitment": "sha256:142ce5e21310dd91b610ff72db4c15eebfa1bc9d92632ed737089088ec01e5d8",
+      "declared": {
+        "max_rounds": 5,
+        "currency": "USD",
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "wanted"
+          },
+          {
+            "kind": "cable",
+            "value": "wanted"
+          }
+        ],
+        "utilities": {},
+        "non_price_preferences": []
+      }
+    },
+    "merchant": {
+      "agent_id": "ten_sandbox.merchant",
+      "commitment": "sha256:0dee07f5a348741c6ebbfcf2d51bc7e60efdd014933c64fccb413205da49d36d",
+      "declared": {
+        "max_rounds": 5,
+        "currency": "USD",
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "included"
+          },
+          {
+            "kind": "cable",
+            "value": "included"
+          }
+        ],
+        "utilities": {
+          "warranty": "0.3",
+          "cable": "0.3"
+        },
+        "non_price_preferences": []
+      }
+    }
+  },
+  "arbiter": {
+    "agent_id": "arbiter.valyzen.ai",
+    "relationship": "affiliated"
+  },
+  "rounds_completed": 2,
+  "verdicts": [
+    {
+      "round": 1,
+      "verdict": "fair",
+      "fairness_score": "1.0000",
+      "w_minor": 1620,
+      "t_minor": 40280,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "price_minor": 41900,
+      "unattested_inclusions": [],
+      "outcome": "pending",
+      "utilities": {
+        "cable": "0.3",
+        "warranty": "0.3"
+      },
+      "utilities_source": "merchant_policy",
+      "reference_minor": 41900
+    },
+    {
+      "round": 1,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "price_minor": 39982,
+      "unattested_inclusions": [],
+      "outcome": "pending",
+      "utilities": {
+        "cable": "0.3",
+        "warranty": "0.3"
+      },
+      "utilities_source": "merchant_policy",
+      "reference_minor": 41900
+    },
+    {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0439",
+      "w_minor": 1620,
+      "t_minor": 38586,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "price_minor": 40206,
+      "unattested_inclusions": [],
+      "outcome": "pending",
+      "utilities": {
+        "cable": "0.3",
+        "warranty": "0.3"
+      },
+      "utilities_source": "merchant_policy",
+      "reference_minor": 41900
+    },
+    {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "price_minor": 39982,
+      "unattested_inclusions": [],
+      "outcome": "pending",
+      "utilities": {
+        "cable": "0.3",
+        "warranty": "0.3"
+      },
+      "utilities_source": "merchant_policy",
+      "reference_minor": 41900
+    },
+    {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "price_minor": 39982,
+      "unattested_inclusions": [],
+      "outcome": "accepted",
+      "utilities": {
+        "cable": "0.3",
+        "warranty": "0.3"
+      },
+      "utilities_source": "merchant_policy",
+      "reference_minor": 41900
+    }
+  ],
+  "close": null,
+  "final_terms": {
+    "price": {
+      "amount_minor": 39982,
+      "currency": "USD"
+    },
+    "inclusions": [
+      {
+        "kind": "warranty",
+        "value": "wanted"
+      },
+      {
+        "kind": "cable",
+        "value": "wanted"
+      }
+    ]
+  },
+  "no_deal_welfare": {
+    "currency": "USD",
+    "agreed_price_minor": 39982,
+    "bilateral_reference_price_minor": null,
+    "buyer_no_purchase": false,
+    "merchant_revenue_foregone_minor": null
+  },
+  "invariants": {
+    "I1": {
+      "name": "Bounded rounds",
+      "status": "enforced",
+      "detail": "bounded at 5 rounds; 2 used"
+    },
+    "I2": {
+      "name": "Symmetric information to the arbiter",
+      "status": "held",
+      "detail": "both parties declared their constraints before any offer was scored"
+    },
+    "I3": {
+      "name": "Constraint immutability within a session",
+      "status": "merchant verified",
+      "detail": "the merchant's revealed floor matched its commitment; the buyer set no private limit (no_private_limit), so there was no buyer limit to check",
+      "buyer": "no_private_limit"
+    },
+    "I4": {
+      "name": "Monotonic concession",
+      "status": "enforced",
+      "detail": "every offer was checked against that party's own previous offer"
+    },
+    "I5": {
+      "name": "Fairness-score verdict per round",
+      "status": "enforced",
+      "detail": "5 evaluations, 0 rejected"
+    },
+    "I6": {
+      "name": "Signed final artifact",
+      "status": "signed",
+      "detail": "Ed25519 detached JWS over RFC 8785 canonical bytes"
+    },
+    "I7": {
+      "name": "Auditable history",
+      "status": "chained",
+      "detail": "13 envelopes, each linked to its predecessor"
+    }
+  },
+  "reveals": {
+    "buyer": true,
+    "merchant": true
+  },
+  "chain": {
+    "head": "sha256:aae05a101aafbb380f64a9085b892caf5507abdf2a8b8819de8783167ae518e1",
+    "length": 13,
+    "retention_days": 90
+  },
+  "artifact": {
+    "protected": "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il0sImtpZCI6ImVwaGVtZXJhbC10ZXN0IiwidHlwIjoib2FucC1hZ3JlZW1lbnQrandzIn0",
+    "signature": "-_1jIN5np-zWoXVZem0dsdXSfaW0NHrM366CVKhW8tnAHh9NOdKFN5h-UkB0jeDzha48LfNjTk_5JREaxOGNAA"
+  },
+  "signed_payload": {
+    "final_terms": {
+      "price": {
+        "amount_minor": 39982,
+        "currency": "USD"
+      },
+      "inclusions": [
+        {
+          "kind": "warranty",
+          "value": "wanted"
+        },
+        {
+          "kind": "cable",
+          "value": "wanted"
+        }
+      ]
+    },
+    "session": {
+      "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+      "oanp_version": "0.1",
+      "arbiter_agent_id": "arbiter.valyzen.ai",
+      "fairness_profile": "valyzen/symmetric-w/v0.1",
+      "rounds_completed": 2,
+      "chain_head": "sha256:dabf59debf07936e22d10e49b1cceee863f25d4cb709ff0595b0f86f2e1bf73d",
+      "buyer_commitment": "sha256:142ce5e21310dd91b610ff72db4c15eebfa1bc9d92632ed737089088ec01e5d8",
+      "merchant_commitment": "sha256:0dee07f5a348741c6ebbfcf2d51bc7e60efdd014933c64fccb413205da49d36d",
+      "attested_source": "merchant catalogue: tenant ten_sandbox, sku DEMO-MONITOR-27; bundle reference 41900 USD minus extras W 1620 (merchant_policy utilities) = T_target 40280",
+      "receipt_version": "0.2",
+      "chain_length": 12,
+      "genesis_hash": "sha256:bc832c041e1977e8b6dbaf83af4170a0477043a33dcd286d25077138d9f2da3f",
+      "agree_message_id": "01M94HNCG0FHWMZQMHRTW107RC",
+      "agreed_at": "2026-12-06T02:06:56Z",
+      "next_step": {
+        "protocol": "manual",
+        "handoff_url_or_tool": "/v1/sessions/01M94HNCFW2PFRKN6GDX7WFCDJ/receipt"
+      }
+    }
+  },
+  "jwks": {
+    "keys": [
+      {
+        "x": "Dim2bheCRRrs5gkPC5K-Op3-5HKR001UyYzxo1zBHvw",
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "kid": "ephemeral-test",
+        "alg": "EdDSA",
+        "use": "sig"
+      }
+    ]
+  },
+  "signature": {
+    "status": "valid",
+    "reason": "signature verified"
+  },
+  "receipt_version": "0.2",
+  "mode": "test",
+  "hosted": {
+    "merchant_runtime": "valyzen-hosted-policy",
+    "buyer_commitment_by": "gateway",
+    "tenant_id": "ten_sandbox",
+    "settlement": null,
+    "handoff": null,
+    "inclusion_value": {
+      "profile": "valyzen/symmetric-w/v0.1",
+      "utilities": {
+        "warranty": "0.3",
+        "cable": "0.3"
+      },
+      "source": "merchant_policy",
+      "reference_minor": 41900,
+      "bundle_w_minor": 1620,
+      "t_target_minor": 40280
+    }
+  }
+}

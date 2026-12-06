@@ -1,0 +1,428 @@
+[
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFWADG8K6A1QXYNY20N",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "buyer",
+      "agent_id": "valyzen-try"
+    },
+    "type": "session.open",
+    "payload": {
+      "object": {
+        "sku": "DEMO-MONITOR-27",
+        "description": "Demo Monitor 27\" 4K IPS (sandbox)",
+        "merchant_agent_id": "ten_sandbox.merchant"
+      },
+      "buyer_constraints": {
+        "max_rounds": 5,
+        "currency": "USD",
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "wanted"
+          },
+          {
+            "kind": "cable",
+            "value": "wanted"
+          }
+        ],
+        "utilities": {},
+        "non_price_preferences": []
+      },
+      "fairness_profile": "default/v0.1"
+    }
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFWDPP7XTX92NPZ780T",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "session.accept",
+    "payload": {
+      "session_rules": {
+        "max_rounds": 5,
+        "round_timeout_seconds": 900,
+        "fairness_profile": "valyzen/symmetric-w/v0.1",
+        "audit_retention_days": 90,
+        "fair_band": "0.05"
+      },
+      "attested": {
+        "list_price": {
+          "amount_minor": 44900,
+          "currency": "USD"
+        },
+        "inclusion_values": {
+          "warranty": {
+            "amount_minor": 3900,
+            "currency": "USD"
+          },
+          "cable": {
+            "amount_minor": 1500,
+            "currency": "USD"
+          }
+        },
+        "t_target": {
+          "amount_minor": 40280,
+          "currency": "USD"
+        },
+        "source": "merchant catalogue: tenant ten_sandbox, sku DEMO-MONITOR-27; bundle reference 41900 USD minus extras W 1620 (merchant_policy utilities) = T_target 40280",
+        "captured_at": "2026-12-06T02:06:55Z"
+      },
+      "buyer_commitment": "sha256:142ce5e21310dd91b610ff72db4c15eebfa1bc9d92632ed737089088ec01e5d8",
+      "merchant_commitment": "sha256:0dee07f5a348741c6ebbfcf2d51bc7e60efdd014933c64fccb413205da49d36d",
+      "arbiter_jwks": {
+        "keys": [
+          {
+            "x": "Dim2bheCRRrs5gkPC5K-Op3-5HKR001UyYzxo1zBHvw",
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "kid": "ephemeral-test",
+            "alg": "EdDSA",
+            "use": "sig"
+          }
+        ]
+      }
+    },
+    "prev_hash": "sha256:bc832c041e1977e8b6dbaf83af4170a0477043a33dcd286d25077138d9f2da3f"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFWGSAA2QYYHE5HS3R8",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "merchant",
+      "agent_id": "ten_sandbox.merchant"
+    },
+    "type": "offer.propose",
+    "payload": {
+      "round": 1,
+      "terms": {
+        "price": {
+          "amount_minor": 41900,
+          "currency": "USD"
+        },
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "included"
+          },
+          {
+            "kind": "cable",
+            "value": "included"
+          }
+        ]
+      },
+      "justification": "round 1: policy concession"
+    },
+    "prev_hash": "sha256:65cdca381f9b5b8e16a37740582d1893c8787652ef427625c827cf2d49994cff"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFWHPH12PQ1RA4C96Y4",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "arbitration.evaluate",
+    "payload": {
+      "round": 1,
+      "verdict": "fair",
+      "fairness_score": "1.0000",
+      "discount": "0.066815",
+      "w_minor": 1620,
+      "t_minor": 40280,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "unattested_inclusions": [],
+      "suggested_adjustment": {
+        "amount_minor": 41900,
+        "currency": "USD"
+      }
+    },
+    "prev_hash": "sha256:759a74a4b1ce068ce71015b051ab03c29d1c0b7d10063276da6c3cf0e536959f"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFYRS5Z7BEKVSX68V7N",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "buyer",
+      "agent_id": "valyzen-try"
+    },
+    "type": "offer.counter",
+    "payload": {
+      "round": 1,
+      "terms": {
+        "price": {
+          "amount_minor": 39982,
+          "currency": "USD"
+        },
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "wanted"
+          },
+          {
+            "kind": "cable",
+            "value": "wanted"
+          }
+        ]
+      }
+    },
+    "prev_hash": "sha256:121f2add23ea77b213b1b6ca73524e8a2acfe25832ef0e8d2049f5f15880f7d9"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFYZ0032M65DEN1SSAB",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "arbitration.evaluate",
+    "payload": {
+      "round": 1,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "discount": "0.109532",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "unattested_inclusions": [],
+      "suggested_adjustment": {
+        "amount_minor": 41900,
+        "currency": "USD"
+      }
+    },
+    "prev_hash": "sha256:8d822afc24e3643c143f2e7ae6f9d60b982450aebad09c09ce5b39189cd976a9"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFYRS5Z7BEKVSX68V7P",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "merchant",
+      "agent_id": "ten_sandbox.merchant"
+    },
+    "type": "offer.counter",
+    "payload": {
+      "round": 2,
+      "terms": {
+        "price": {
+          "amount_minor": 40206,
+          "currency": "USD"
+        },
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "included"
+          },
+          {
+            "kind": "cable",
+            "value": "included"
+          }
+        ]
+      },
+      "justification": "round 2: policy concession"
+    },
+    "prev_hash": "sha256:bfed8f68ac72d1580e2986672ea2095ed5c66915d4d931f7f5046f660378f3a0"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCFYCMKYM6ADYE3PB9K1",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:55Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "arbitration.evaluate",
+    "payload": {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0439",
+      "discount": "0.104543",
+      "w_minor": 1620,
+      "t_minor": 38586,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "unattested_inclusions": [],
+      "suggested_adjustment": {
+        "amount_minor": 41900,
+        "currency": "USD"
+      }
+    },
+    "prev_hash": "sha256:a789a788d55498895b0cc582740f2747a34b52ea67b1e7ac620765ba7225e393"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCG00CTD7RGZ6BYY8C47",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:56Z",
+    "sender": {
+      "role": "buyer",
+      "agent_id": "valyzen-try"
+    },
+    "type": "offer.counter",
+    "payload": {
+      "round": 2,
+      "terms": {
+        "price": {
+          "amount_minor": 39982,
+          "currency": "USD"
+        },
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "wanted"
+          },
+          {
+            "kind": "cable",
+            "value": "wanted"
+          }
+        ]
+      }
+    },
+    "prev_hash": "sha256:8932d2339d82e10feca72cfa54e4662039351ce979b5017737d4bbab53e8d975"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCG007F9N38TPF5K8R5S",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:56Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "arbitration.evaluate",
+    "payload": {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "discount": "0.109532",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "unattested_inclusions": [],
+      "suggested_adjustment": {
+        "amount_minor": 41900,
+        "currency": "USD"
+      }
+    },
+    "prev_hash": "sha256:068f357e5e57a6e51d9d22205c47d270b1ce0b70f0b9cc22c4b35c640f8b9105"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCG00CTD7RGZ6BYY8C48",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:56Z",
+    "sender": {
+      "role": "merchant",
+      "agent_id": "ten_sandbox.merchant"
+    },
+    "type": "offer.accept",
+    "payload": {
+      "round": 2
+    },
+    "prev_hash": "sha256:47a94a9f8dde14ccd92d266a09aa8875fdf974a476e5705ca03d45d279e950da"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCG0ZBJ2Z30W723YWJX2",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:56Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "arbitration.evaluate",
+    "payload": {
+      "round": 2,
+      "verdict": "fair",
+      "fairness_score": "1.0500",
+      "discount": "0.109532",
+      "w_minor": 1620,
+      "t_minor": 38362,
+      "t_target_minor": 40280,
+      "currency": "USD",
+      "unattested_inclusions": [],
+      "suggested_adjustment": {
+        "amount_minor": 41900,
+        "currency": "USD"
+      }
+    },
+    "prev_hash": "sha256:8cef0c3b6ddba0a0c238abb30b935eaf3c13595a0dae0a206f3b77df67a3c9b7"
+  },
+  {
+    "oanp_version": "0.1",
+    "message_id": "01M94HNCG0FHWMZQMHRTW107RC",
+    "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+    "timestamp": "2026-12-06T02:06:56Z",
+    "sender": {
+      "role": "arbiter",
+      "agent_id": "arbiter.valyzen.ai"
+    },
+    "type": "session.agree",
+    "payload": {
+      "final_terms": {
+        "price": {
+          "amount_minor": 39982,
+          "currency": "USD"
+        },
+        "inclusions": [
+          {
+            "kind": "warranty",
+            "value": "wanted"
+          },
+          {
+            "kind": "cable",
+            "value": "wanted"
+          }
+        ]
+      },
+      "agreement_artifact": {
+        "protected": "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il0sImtpZCI6ImZpeHR1cmUtc2hvcnQtdjAyIn0",
+        "signature": "sNWvwQsqANhGOw0AQYArcI2hs_78I7_D6CJcHlqn6oLd-dCaxRHjwYfai24_aHZXCN1d70RwuhOn8Tp7qo_vBA"
+      },
+      "session_metadata": {
+        "session_id": "01M94HNCFW2PFRKN6GDX7WFCDJ",
+        "oanp_version": "0.1",
+        "arbiter_agent_id": "arbiter.valyzen.ai",
+        "fairness_profile": "valyzen/symmetric-w/v0.1",
+        "rounds_completed": 2,
+        "chain_head": "sha256:dabf59debf07936e22d10e49b1cceee863f25d4cb709ff0595b0f86f2e1bf73d",
+        "buyer_commitment": "sha256:142ce5e21310dd91b610ff72db4c15eebfa1bc9d92632ed737089088ec01e5d8",
+        "merchant_commitment": "sha256:0dee07f5a348741c6ebbfcf2d51bc7e60efdd014933c64fccb413205da49d36d",
+        "attested_source": "merchant catalogue: tenant ten_sandbox, sku DEMO-MONITOR-27; bundle reference 41900 USD minus extras W 1620 (merchant_policy utilities) = T_target 40280",
+        "receipt_version": "0.2",
+        "chain_length": 11,
+        "genesis_hash": "sha256:bc832c041e1977e8b6dbaf83af4170a0477043a33dcd286d25077138d9f2da3f",
+        "agree_message_id": "01M94HNCG0FHWMZQMHRTW107RC",
+        "agreed_at": "2026-12-06T02:06:56Z",
+        "next_step": {
+          "protocol": "manual",
+          "handoff_url_or_tool": "/v1/sessions/01M94HNCFW2PFRKN6GDX7WFCDJ/receipt"
+        }
+      },
+      "next_step": {
+        "protocol": "manual",
+        "handoff_url_or_tool": "/v1/sessions/01M94HNCFW2PFRKN6GDX7WFCDJ/receipt"
+      }
+    },
+    "prev_hash": "sha256:dabf59debf07936e22d10e49b1cceee863f25d4cb709ff0595b0f86f2e1bf73d"
+  }
+]
