@@ -49,7 +49,7 @@ export interface Receipt extends Json {
 }
 
 export interface Check {
-  id: 'header' | 'key' | 'signature' | 'signer' | 'mode' | 'terms' | 'chain'
+  id: 'receipt' | 'header' | 'key' | 'signature' | 'signer' | 'mode' | 'terms' | 'chain'
   ok: boolean
   detail: string
   skipped?: boolean
@@ -77,7 +77,10 @@ export interface VerifyResult {
 export interface Settlement {
   signed: false
   evidence: 'merchant_reported'
+  /** The raw fields, copied within bounds; null when too large or deep to copy. */
   data: unknown
+  /** 'present, too large or deep to show' when `data` is null for that reason. */
+  shown?: string
 }
 
 export interface VerifyOptions {
@@ -100,25 +103,45 @@ export interface VerifyOptions {
 }
 
 const RECEIPT_VERSION = '0.2'
+const LEGACY_RECEIPT_VERSION = '0.1'
 const NO_BUYER_LIMIT = 'merchant verified; the buyer set no private limit'
 
 
 const isRecord = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** Deepest nesting either SDK canonicalises (the same explicit bound as Python's MAX_DEPTH). */
+export const MAX_DEPTH = 256
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+function canonicalString(s: string): string {
+  if (LONE_SURROGATE.test(s)) throw new TypeError('not canonicalisable: lone surrogate')
+  return JSON.stringify(s)
+}
+
 /**
- * RFC 8785 canonical JSON for the value space JSON.stringify covers. Throws on
- * what RFC 8785 cannot express (NaN, ±Infinity, BigInt), as the Python SDK does.
+ * RFC 8785 canonical JSON, with the same refusals as the Python SDK's
+ * canonical_bytes: NaN, ±Infinity, BigInt, lone surrogates, nesting deeper than
+ * MAX_DEPTH, and any number whose magnitude exceeds 2^53 − 1. (Python's rfc8785
+ * refuses integers beyond that; after JSON.parse, 9007199254740993, an integer
+ * that lost a digit, cannot be told from 1e308, so both SDKs refuse both.)
  */
-export function canonicalize(value: unknown): string {
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError('not canonicalisable: non-finite number')
+export function canonicalize(value: unknown, depth = 0): string {
+  if (depth > MAX_DEPTH) throw new TypeError(`not canonicalisable: nested deeper than ${MAX_DEPTH}`)
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+      throw new TypeError('not canonicalisable: number beyond 2^53 - 1 or not finite')
+    }
+    return JSON.stringify(value)
+  }
   if (typeof value === 'bigint') throw new TypeError('not canonicalisable: BigInt')
+  if (typeof value === 'string') return canonicalString(value)
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
-  if (Array.isArray(value)) return `[${value.map((v) => canonicalize(v)).join(',')}]`
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalize(v, depth + 1)).join(',')}]`
   const obj = value as Json
   const keys = Object.keys(obj)
     .filter((k) => obj[k] !== undefined)
     .sort()
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalize(obj[k])}`).join(',')}}`
+  return `{${keys.map((k) => `${canonicalString(k)}:${canonicalize(obj[k], depth + 1)}`).join(',')}}`
 }
 
 function fromBase64Url(s: string): Uint8Array<ArrayBuffer> {
@@ -141,7 +164,9 @@ export async function commit(value: unknown, subtle: SubtleCrypto = globalThis.c
 
 function decodeHeader(protectedB64u: string): Json | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(protectedB64u)))
+    // fatal + ignoreBOM: invalid UTF-8 or a BOM is refused, as Python's strict decode does.
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fromBase64Url(protectedB64u))
+    const parsed = JSON.parse(text)
     return isRecord(parsed) ? parsed : null
   } catch {
     return null
@@ -183,7 +208,18 @@ function signerCheck(signer: Signer, kid: string, session: Json, notes: string[]
   const who = `Signed by ${signer.label} (${signer.mode} key ${kid})`
   const retiredAt = signer.retiredAt
   if (retiredAt === undefined) return { id: 'signer', ok: true, detail: `${who}.` }
-  if (session.receipt_version !== '0.2') {
+  const version = session.receipt_version
+  if (!hasOwn(session, 'agreed_at')) {
+    if (version === RECEIPT_VERSION) {
+      return { id: 'signer', ok: false, detail: `Key ${kid} is retired since ${retiredAt}, and a 0.2 receipt must sign agreed_at; this one does not.` }
+    }
+    if (version !== undefined && version !== null && version !== LEGACY_RECEIPT_VERSION) {
+      return {
+        id: 'signer',
+        ok: false,
+        detail: `Key ${kid} is retired since ${retiredAt}, and this receipt (version ${JSON.stringify(version)}) signs no signing time to show it was signed before that.`,
+      }
+    }
     notes.push(
       `Key ${kid} is retired since ${retiredAt}; this 0.1 receipt's signing time is not signed, so nothing shows it was signed before the retirement.`,
     )
@@ -209,7 +245,30 @@ function signerCheck(signer: Signer, kid: string, session: Json, notes: string[]
   return { id: 'signer', ok: true, detail: `${who}, at ${String(agreedAt)} (signed), before the key was retired at ${retiredAt}.` }
 }
 
+/**
+ * Verify a receipt (and its session log, if given) offline. Never throws: input it
+ * cannot read at all gives `ok: false` with a single `receipt` check.
+ */
 export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {}): Promise<VerifyResult> {
+  try {
+    return await verify(receipt, options)
+  } catch (e) {
+    const name = e instanceof Error ? e.name : typeof e
+    return {
+      ok: false,
+      status: 'unverifiable',
+      kid: null,
+      signer: { kind: 'unknown' },
+      signedTerms: null,
+      checks: [{ id: 'receipt', ok: false, detail: `The receipt is malformed: the verifier could not read it (${name}).` }],
+      notes: [],
+      receiptVersion: null,
+      settlement: null,
+    }
+  }
+}
+
+async function verify(receipt: Receipt, options: VerifyOptions): Promise<VerifyResult> {
   const subtle = options.subtle ?? globalThis.crypto?.subtle
   const checks: Check[] = []
   let status: VerifyResult['status'] = 'unsigned'
@@ -300,7 +359,7 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
 
     signedTerms = isRecord(payload.final_terms) ? (payload.final_terms as unknown as Terms) : null
     const termsOk = same(receipt.final_terms ?? null, payload.final_terms ?? null)
-    const idOk = session.session_id === receipt.session_id
+    const idOk = typeof session.session_id === 'string' && session.session_id === receipt.session_id
     checks.push({
       id: 'terms',
       ok: termsOk && idOk,
@@ -314,13 +373,13 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
   }
 
   if (options.log === undefined || options.log === null) {
-    const length = session.chain_length
+    const length = signedLength(session.chain_length)
     checks.push({
       id: 'chain',
       ok: false,
       skipped: true,
       detail:
-        receiptVersion === RECEIPT_VERSION && isInt(length)
+        receiptVersion === RECEIPT_VERSION && length !== null
           ? `Pass the session log to verify the chain; the signature covers ${length + 1} envelopes.`
           : 'Pass the session log to verify the chain.',
     })
@@ -334,15 +393,62 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
     notes.push('The hand-off is merchant-reported and not covered by the signature.')
   }
   const settlement: Settlement | null =
-    hosted.settlement === undefined || hosted.settlement === null
-      ? null
-      : { signed: false, evidence: 'merchant_reported', data: structuredClone(hosted.settlement) }
+    hosted.settlement === undefined || hosted.settlement === null ? null : settlementOf(hosted.settlement)
 
   const ok = checks.every((c) => c.skipped || c.ok) && sigOk && signer.kind === 'arbiter'
   return { ok, status, kid, signer, signedTerms, checks, notes, receiptVersion, settlement }
 }
 
-const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+/** Bounds for copying unsigned, untrusted data (settlement) into the result: as the Python SDK. */
+const COPY_MAX_DEPTH = 32
+const COPY_MAX_NODES = 10_000
+const COPY_MAX_CHARS = 100_000
+const TOO_LARGE = 'present, too large or deep to show'
+
+class TooLarge extends Error {}
+
+function boundedCopy(value: unknown): unknown {
+  let nodes = COPY_MAX_NODES
+  let chars = COPY_MAX_CHARS
+  const copy = (item: unknown, depth: number): unknown => {
+    nodes -= 1
+    if (depth > COPY_MAX_DEPTH || nodes < 0) throw new TooLarge()
+    if (typeof item === 'string') {
+      chars -= item.length
+      if (chars < 0) throw new TooLarge()
+      return item
+    }
+    if (item === null || typeof item === 'boolean' || typeof item === 'number') return item
+    if (Array.isArray(item)) return item.map((v) => copy(v, depth + 1))
+    if (isRecord(item)) {
+      const out: Json = {}
+      for (const [k, v] of Object.entries(item)) {
+        nodes -= 1
+        chars -= k.length
+        if (nodes < 0 || chars < 0) throw new TooLarge()
+        out[k] = copy(v, depth + 1)
+      }
+      return out
+    }
+    throw new TooLarge()
+  }
+  return copy(value, 0)
+}
+
+/** FR-SDK-003: merchant-reported data, never proof, copied within bounds. */
+function settlementOf(raw: unknown): Settlement {
+  try {
+    return { signed: false, evidence: 'merchant_reported', data: boundedCopy(raw) }
+  } catch (e) {
+    if (!(e instanceof TooLarge) && !(e instanceof RangeError)) throw e
+    return { signed: false, evidence: 'merchant_reported', data: null, shown: TOO_LARGE }
+  }
+}
+
+/** `chain_length` as an integer: 12 and 12.0 are the same canonical bytes. */
+function signedLength(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER ? v : null
+}
 
 /** Equal as canonical JSON; false when either side is not canonicalisable. */
 function same(a: unknown, b: unknown): boolean {
@@ -401,8 +507,8 @@ async function verifyChain(r: Receipt, log: unknown, partial: boolean, subtle: S
     }
   }
   if (problem !== null) return { ok: false, detail: problem }
-  const length = meta.chain_length
-  if (!isInt(length)) return { ok: false, detail: 'the signed chain_length is missing' }
+  const length = signedLength(meta.chain_length)
+  if (length === null) return { ok: false, detail: 'the signed chain_length is missing or not a whole number' }
   if (partial) {
     if (entries.length > length + 1) return { ok: false, detail: 'the log is longer than the signed chain' }
     return {

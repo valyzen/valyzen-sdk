@@ -31,9 +31,9 @@ settlement as merchant-reported data that never affects ``ok`` (FR-SDK-003).
 from __future__ import annotations
 
 import base64
-import copy
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -92,8 +92,58 @@ class Verification:
         return getattr(self, key)
 
 
+#: Deepest nesting either SDK canonicalises (JS overflows its stack at a different depth
+#: than Python, so both refuse at the same, explicit, bound).
+MAX_DEPTH = 256
+#: Numbers beyond this magnitude are refused. Python's rfc8785 refuses integers beyond it;
+#: once JSON.parse has run, JS cannot tell 9007199254740993 (an integer that lost a digit)
+#: from 1e308, so both SDKs refuse every number beyond it. Receipts carry money as integer
+#: minor units and ratios as strings, so no receipt the gateway signs comes near it.
+MAX_SAFE = 2**53 - 1
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+class _Uncanonical(rfc8785.CanonicalizationError):
+    pass
+
+
+def _check_canonical(value: Any) -> None:
+    """Refuse what either SDK cannot canonicalise identically (iterative: no recursion)."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > MAX_DEPTH:
+            raise _Uncanonical(f"nested deeper than {MAX_DEPTH}")
+        if item is None or isinstance(item, bool):
+            continue
+        if isinstance(item, int):
+            if abs(item) > MAX_SAFE:
+                raise _Uncanonical("integer beyond 2^53 - 1")
+        elif isinstance(item, float):
+            if not math.isfinite(item) or abs(item) > MAX_SAFE:
+                raise _Uncanonical("number beyond 2^53 - 1 or not finite")
+        elif isinstance(item, str):
+            if _SURROGATE.search(item):
+                raise _Uncanonical("lone surrogate")
+        elif isinstance(item, (list, tuple)):
+            stack.extend((v, depth + 1) for v in item)
+        elif isinstance(item, dict):
+            for k, v in item.items():
+                if not isinstance(k, str) or _SURROGATE.search(k):
+                    raise _Uncanonical("object keys must be strings without lone surrogates")
+                stack.append((v, depth + 1))
+        else:
+            raise _Uncanonical(f"unsupported type: {type(item).__name__}")
+
+
 def canonical_bytes(value: Any) -> bytes:
-    """RFC 8785 (JCS) canonical UTF-8 bytes."""
+    """RFC 8785 (JCS) canonical UTF-8 bytes.
+
+    Raises :class:`rfc8785.CanonicalizationError` for NaN/Infinity, lone surrogates,
+    non-string keys, nesting deeper than :data:`MAX_DEPTH` and any number whose
+    magnitude exceeds 2^53 - 1: the same rules as the JS SDK's ``canonicalize``.
+    """
+    _check_canonical(value)
     return rfc8785.dumps(value)
 
 
@@ -102,21 +152,33 @@ def commit(value: Any) -> str:
     return "sha256:" + hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
+_B64URL = re.compile(r"[A-Za-z0-9_-]*")
+
+
 def _unb64url(text: str) -> bytes:
-    if not isinstance(text, str) or any(c in text for c in "+/="):
+    """Strict base64url: its alphabet only, no padding, no whitespace (as the JS SDK)."""
+    if not isinstance(text, str) or not _B64URL.fullmatch(text) or len(text) % 4 == 1:
         raise ValueError("not base64url")
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    return base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True)
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
 
 
 def _header(protected: str) -> dict[str, Any] | None:
     try:
-        parsed = json.loads(_unb64url(protected))
-    except (ValueError, UnicodeDecodeError):
+        text = _unb64url(protected).decode("utf-8")
+        parsed = json.loads(text, parse_constant=_no_constant)
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
 
-_RFC3339 = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+_RFC3339 = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})"
+)
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -154,7 +216,22 @@ def _signer_check(signer: Signer, kid: str, session: Mapping[str, Any], notes: l
     retired_at = signer.retired_at
     if retired_at is None:
         return Check("signer", True, f"{who}.")
-    if session.get("receipt_version") != "0.2":
+    version = session.get("receipt_version")
+    if "agreed_at" not in session:
+        if version == RECEIPT_VERSION:
+            return Check(
+                "signer",
+                False,
+                f"Key {kid} is retired since {retired_at}, and a 0.2 receipt must sign "
+                "agreed_at; this one does not.",
+            )
+        if version not in (None, LEGACY_RECEIPT_VERSION):
+            return Check(
+                "signer",
+                False,
+                f"Key {kid} is retired since {retired_at}, and this receipt (version "
+                f"{version!r}) signs no signing time to show it was signed before that.",
+            )
         notes.append(
             f"Key {kid} is retired since {retired_at}; this 0.1 receipt's signing time is "
             "not signed, so nothing shows it was signed before the retirement."
@@ -208,8 +285,38 @@ def verify_receipt(
     party.
 
     Every check that can run does, so a caller can show all of them; a check
-    that cannot run says why and is marked ``skipped``.
+    that cannot run says why and is marked ``skipped``. It never raises: input
+    it cannot read at all gives ``ok=False`` with a single ``receipt`` check.
     """
+    try:
+        return _verify(
+            receipt, log=log, trusted_keys=trusted_keys, allow_test=allow_test, partial=partial
+        )
+    except Exception as exc:  # any receipt input, however hostile, is a verdict
+        return Verification(
+            ok=False,
+            status="unverifiable",
+            kid=None,
+            signer=Signer("unknown"),
+            checks=[
+                Check(
+                    "receipt",
+                    False,
+                    f"The receipt is malformed: the verifier could not read it "
+                    f"({type(exc).__name__}).",
+                )
+            ],
+        )
+
+
+def _verify(
+    receipt: Mapping[str, Any],
+    *,
+    log: Sequence[Mapping[str, Any]] | None = None,
+    trusted_keys: Mapping[str, ArbiterKey] = ARBITER_KEYS,
+    allow_test: bool = False,
+    partial: bool = False,
+) -> Verification:
     checks: list[Check] = []
     state = receipt.get("state")
     artifact = receipt.get("artifact")
@@ -297,7 +404,7 @@ def verify_receipt(
                     signing_input = protected.encode("ascii") + b"." + canonical_bytes(payload)
                     public_key.verify(_unb64url(str(artifact.get("signature"))), signing_input)
                     sig_ok = True
-                except (InvalidSignature, ValueError, TypeError, rfc8785.CanonicalizationError):
+                except (InvalidSignature, RecursionError, ValueError, TypeError):
                     sig_ok = False
                 status = "valid" if sig_ok else "invalid"
                 checks.append(
@@ -329,9 +436,10 @@ def verify_receipt(
         signed_terms = signed if isinstance(signed, dict) else None
         try:
             terms_ok = canonical_bytes(receipt.get("final_terms")) == canonical_bytes(signed)
-        except rfc8785.CanonicalizationError:
+        except _CANON_ERRORS:
             terms_ok = False
-        id_ok = session.get("session_id") == receipt.get("session_id")
+        signed_id = session.get("session_id")
+        id_ok = isinstance(signed_id, str) and signed_id == receipt.get("session_id")
         checks.append(
             Check(
                 "terms",
@@ -345,11 +453,11 @@ def verify_receipt(
         )
 
     if log is None:
-        length = session.get("chain_length")
+        length = _signed_length(session.get("chain_length"))
         hint = (
             f"Pass the session log to verify the chain; the signature covers "
             f"{length + 1} envelopes."
-            if receipt_version == RECEIPT_VERSION and _is_int(length)
+            if receipt_version == RECEIPT_VERSION and length is not None
             else "Pass the session log to verify the chain."
         )
         checks.append(Check("chain", False, hint, skipped=True))
@@ -362,15 +470,7 @@ def verify_receipt(
         notes.append(NO_BUYER_LIMIT)  # rule 9: I3 held for the merchant only
     if hosted.get("handoff") is not None:
         notes.append("The hand-off is merchant-reported and not covered by the signature.")
-    settlement = (
-        {
-            "signed": False,
-            "evidence": "merchant_reported",
-            "data": copy.deepcopy(hosted["settlement"]),
-        }
-        if hosted.get("settlement") is not None
-        else None
-    )
+    settlement = _settlement(hosted["settlement"]) if hosted.get("settlement") is not None else None
 
     ok = all(c.ok for c in checks if not c.skipped) and sig_ok and signer.kind == "arbiter"
     return Verification(
@@ -386,8 +486,61 @@ def verify_receipt(
     )
 
 
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+#: Bounds for copying unsigned, untrusted data (settlement) into the result.
+COPY_MAX_DEPTH = 32
+COPY_MAX_NODES = 10_000
+COPY_MAX_CHARS = 100_000
+TOO_LARGE = "present, too large or deep to show"
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _bounded_copy(value: Any) -> Any:
+    """A copy of JSON-like ``value`` within the bounds above, or :class:`_TooLarge`."""
+    budget = {"nodes": COPY_MAX_NODES, "chars": COPY_MAX_CHARS}
+
+    def copy_(item: Any, depth: int) -> Any:
+        budget["nodes"] -= 1
+        if depth > COPY_MAX_DEPTH or budget["nodes"] < 0:
+            raise _TooLarge
+        if isinstance(item, str):
+            budget["chars"] -= len(item)
+            if budget["chars"] < 0:
+                raise _TooLarge
+            return item
+        if item is None or isinstance(item, (bool, int, float)):
+            return item
+        if isinstance(item, (list, tuple)):
+            return [copy_(v, depth + 1) for v in item]
+        if isinstance(item, Mapping):
+            return {str(copy_(k, depth + 1)): copy_(v, depth + 1) for k, v in item.items()}
+        raise _TooLarge
+
+    return copy_(value, 0)
+
+
+def _settlement(raw: Any) -> dict[str, Any]:
+    """FR-SDK-003: merchant-reported data, never proof, copied within bounds."""
+    out: dict[str, Any] = {"signed": False, "evidence": "merchant_reported"}
+    try:
+        out["data"] = _bounded_copy(raw)
+    except _TooLarge:
+        out["data"] = None
+        out["shown"] = TOO_LARGE
+    return out
+
+
+def _signed_length(value: Any) -> int | None:
+    """``chain_length`` as an integer: 12 and 12.0 are the same canonical bytes."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= MAX_SAFE else None
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value) if 0 <= value <= MAX_SAFE else None
+    return None
 
 
 _CANON_ERRORS = (rfc8785.CanonicalizationError, TypeError, ValueError, RecursionError)
@@ -444,9 +597,9 @@ def _verify_chain(
     if problem is not None:
         return False, problem
 
-    length = meta.get("chain_length")
-    if not _is_int(length):
-        return False, "the signed chain_length is missing"
+    length = _signed_length(meta.get("chain_length"))
+    if length is None:
+        return False, "the signed chain_length is missing or not a whole number"
     if partial:
         if len(entries) > length + 1:
             return False, "the log is longer than the signed chain"

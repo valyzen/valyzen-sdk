@@ -91,7 +91,7 @@ def test_fr_sdk_001_a_v02_receipt_without_a_signed_agreed_at_fails_on_a_retired_
     result = verify_receipt(
         receipt, trusted_keys=trust(receipt, retired_at="2030-01-01T00:00:00Z"), allow_test=True
     )
-    assert not result.ok and "signed signing time" in check(result, "signer").detail
+    assert not result.ok and "a 0.2 receipt must sign agreed_at" in check(result, "signer").detail
 
 
 def test_fr_sdk_001_the_unsigned_agreed_at_cannot_rescue_a_retired_key() -> None:
