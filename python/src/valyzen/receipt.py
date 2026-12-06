@@ -8,6 +8,8 @@ A receipt is self-contained: ``artifact`` is a detached Ed25519 JWS (RFC 7797,
 * ``key``       an Ed25519 key with that kid is embedded in the receipt
 * ``signature`` it verifies over the canonical signed payload
 * ``signer``    that embedded key is a pinned Valyzen arbiter key (:mod:`valyzen.keys`)
+                and, if that key is retired, the SIGNED signing time (v0.2
+                ``agreed_at``) is before its retirement (FR-SDK-001)
 * ``mode``      a test-mode (sandbox) key only counts with ``allow_test=True``
 * ``terms``     ``final_terms`` and ``session_id`` equal what was signed
 * ``chain``     with the session log: every envelope links to the one before
@@ -23,8 +25,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 import rfc8785
@@ -58,6 +62,8 @@ class Verification:
     checks: list[Check] = field(default_factory=list)
     #: The terms the arbiter signed: the only terms to act on.
     signed_terms: dict[str, Any] | None = None
+    #: Information that never changes ``ok`` (a retired key on a 0.1 receipt, …).
+    notes: list[str] = field(default_factory=list)
 
     def __getitem__(self, key: str) -> Any:
         # Dict-style access for callers of the 0.0 gateway SDK.
@@ -92,6 +98,78 @@ def _header(protected: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+_RFC3339 = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+
+
+def _parse_time(value: Any) -> datetime | None:
+    """A strict RFC 3339 timestamp, or None. Python 3.10's fromisoformat refuses ``Z``."""
+    if not isinstance(value, str):
+        return None
+    m = _RFC3339.fullmatch(value)
+    if not m:
+        return None
+    year, month, day, hour, minute, second = (int(g) for g in m.groups()[:6])
+    fraction, zone = m.group(7), m.group(8)
+    if year < 100:  # as the JS SDK, whose Date.UTC maps 0-99 to 1900-1999
+        return None
+    try:
+        offset = timedelta(0)
+        if zone != "Z":
+            sign = -1 if zone[0] == "-" else 1
+            offset = sign * timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
+        micro = int((fraction[1:] + "000000")[:6]) if fraction else 0
+        return datetime(year, month, day, hour, minute, second, micro, tzinfo=timezone(offset))
+    except ValueError:
+        return None
+
+
+def _signer_check(signer: Signer, kid: str, session: Mapping[str, Any], notes: list[str]) -> Check:
+    """FR-SDK-001: a pinned key, and if it is retired, signed before it retired."""
+    if signer.kind != "arbiter":
+        return Check(
+            "signer",
+            False,
+            f"Key {kid} is not a Valyzen arbiter key: the signature proves only that "
+            "whoever made this receipt signed it.",
+        )
+    who = f"Signed by {signer.label} ({signer.mode} key {kid})"
+    retired_at = signer.retired_at
+    if retired_at is None:
+        return Check("signer", True, f"{who}.")
+    if session.get("receipt_version") != "0.2":
+        notes.append(
+            f"Key {kid} is retired since {retired_at}; this 0.1 receipt's signing time is "
+            "not signed, so nothing shows it was signed before the retirement."
+        )
+        return Check(
+            "signer",
+            True,
+            f"{who}; the key is retired since {retired_at}, and this 0.1 receipt's signing "
+            "time is not signed.",
+        )
+    agreed_at = session.get("agreed_at")
+    agreed, retired = _parse_time(agreed_at), _parse_time(retired_at)
+    if agreed is None or retired is None:
+        return Check(
+            "signer",
+            False,
+            f"Key {kid} is retired since {retired_at}, and the receipt has no valid signed "
+            "signing time (agreed_at) to show it was signed before that.",
+        )
+    if agreed >= retired:
+        return Check(
+            "signer",
+            False,
+            f"Key {kid} was retired at {retired_at}, but the receipt was signed at "
+            f"{agreed_at} (signed agreed_at): a retired key no longer signs.",
+        )
+    return Check(
+        "signer",
+        True,
+        f"{who}, at {agreed_at} (signed), before the key was retired at {retired_at}.",
+    )
+
+
 def verify_receipt(
     receipt: Mapping[str, Any],
     *,
@@ -117,6 +195,9 @@ def verify_receipt(
     sig_ok = False
     signer = Signer("unknown")
     signed_terms: dict[str, Any] | None = None
+    notes: list[str] = []
+    meta = payload.get("session") if isinstance(payload, dict) else None
+    session: Mapping[str, Any] = meta if isinstance(meta, dict) else {}
 
     if not isinstance(artifact, dict) or not isinstance(payload, dict):
         agreed = state == "agreed"
@@ -202,18 +283,8 @@ def verify_receipt(
                     )
                 )
                 signer = signer_of(kid, receipt.get("jwks"), trusted_keys)
-                pinned = signer.kind == "arbiter"
-                checks.append(
-                    Check(
-                        "signer",
-                        pinned,
-                        f"Signed by {signer.label} ({signer.mode} key {kid})."
-                        if pinned
-                        else f"Key {kid} is not a Valyzen arbiter key: the signature "
-                        "proves only that whoever made this receipt signed it.",
-                    )
-                )
-                if pinned and signer.mode == "test":
+                checks.append(_signer_check(signer, kid, session, notes))
+                if signer.kind == "arbiter" and signer.mode == "test":
                     checks.append(
                         Check(
                             "mode",
@@ -226,7 +297,6 @@ def verify_receipt(
                         )
                     )
 
-        session = payload.get("session") if isinstance(payload.get("session"), dict) else {}
         signed = payload.get("final_terms")
         signed_terms = signed if isinstance(signed, dict) else None
         try:
@@ -261,7 +331,13 @@ def verify_receipt(
 
     ok = all(c.ok for c in checks if not c.skipped) and sig_ok and signer.kind == "arbiter"
     return Verification(
-        ok=ok, status=status, kid=kid, signer=signer, checks=checks, signed_terms=signed_terms
+        ok=ok,
+        status=status,
+        kid=kid,
+        signer=signer,
+        checks=checks,
+        signed_terms=signed_terms,
+        notes=notes,
     )
 
 

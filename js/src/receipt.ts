@@ -3,7 +3,8 @@
  *
  * `artifact` is a detached Ed25519 JWS (RFC 7797, b64 false) over the RFC 8785
  * canonical bytes of `signed_payload`; `jwks` carries the key by kid. Checks:
- * header · key · signature · signer (a pinned Valyzen key) · mode (test keys
+ * header · key · signature · signer (a pinned Valyzen key; a retired key only for
+ * receipts whose SIGNED v0.2 agreed_at is before its retirement) · mode (test keys
  * only with allowTest) · terms · chain (with the session log; needs the signed
  * chain head). Act on `ok` and `signedTerms`, never on `status`
  * alone: a forger's own key produces a valid signature too.
@@ -56,6 +57,8 @@ export interface VerifyResult {
   /** The terms the arbiter signed: the only terms to act on. */
   signedTerms: Terms | null
   checks: Check[]
+  /** Information that never changes `ok` (a retired key on a 0.1 receipt, …). */
+  notes: string[]
 }
 
 export interface VerifyOptions {
@@ -111,6 +114,67 @@ function decodeHeader(protectedB64u: string): Json | null {
   }
 }
 
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+/** A strict RFC 3339 timestamp as epoch microseconds, or null (same rules as the Python SDK). */
+function parseTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const m = RFC3339.exec(value)
+  if (!m) return null
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number]
+  if (year < 100) return null // Date.UTC maps 0–99 to 1900–1999
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  if (month < 1 || month > 12 || day < 1 || day > days || hour > 23 || minute > 59 || second > 59) return null
+  const zone = m[8]!
+  let offset = 0
+  if (zone !== 'Z') {
+    const oh = Number(zone.slice(1, 3))
+    const om = Number(zone.slice(4, 6))
+    if (oh > 23 || om > 59) return null
+    offset = (zone[0] === '-' ? -1 : 1) * (oh * 60 + om)
+  }
+  const micro = m[7] ? Number((m[7].slice(1) + '000000').slice(0, 6)) : 0
+  const utc = Date.UTC(year, month - 1, day, hour, minute, second)
+  return (utc - offset * 60_000) * 1000 + micro
+}
+
+function signerCheck(signer: Signer, kid: string, session: Json, notes: string[]): Check {
+  if (signer.kind !== 'arbiter') {
+    return {
+      id: 'signer',
+      ok: false,
+      detail: `Key ${kid} is not a Valyzen arbiter key: the signature proves only that whoever made this receipt signed it.`,
+    }
+  }
+  const who = `Signed by ${signer.label} (${signer.mode} key ${kid})`
+  const retiredAt = signer.retiredAt
+  if (retiredAt === undefined) return { id: 'signer', ok: true, detail: `${who}.` }
+  if (session.receipt_version !== '0.2') {
+    notes.push(
+      `Key ${kid} is retired since ${retiredAt}; this 0.1 receipt's signing time is not signed, so nothing shows it was signed before the retirement.`,
+    )
+    return { id: 'signer', ok: true, detail: `${who}; the key is retired since ${retiredAt}, and this 0.1 receipt's signing time is not signed.` }
+  }
+  const agreedAt = session.agreed_at
+  const agreed = parseTime(agreedAt)
+  const retired = parseTime(retiredAt)
+  if (agreed === null || retired === null) {
+    return {
+      id: 'signer',
+      ok: false,
+      detail: `Key ${kid} is retired since ${retiredAt}, and the receipt has no valid signed signing time (agreed_at) to show it was signed before that.`,
+    }
+  }
+  if (agreed >= retired) {
+    return {
+      id: 'signer',
+      ok: false,
+      detail: `Key ${kid} was retired at ${retiredAt}, but the receipt was signed at ${String(agreedAt)} (signed agreed_at): a retired key no longer signs.`,
+    }
+  }
+  return { id: 'signer', ok: true, detail: `${who}, at ${String(agreedAt)} (signed), before the key was retired at ${retiredAt}.` }
+}
+
 export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {}): Promise<VerifyResult> {
   const subtle = options.subtle ?? globalThis.crypto?.subtle
   const checks: Check[] = []
@@ -119,12 +183,14 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
   let sigOk = false
   let signer: Signer = { kind: 'unknown' }
   let signedTerms: Terms | null = null
+  const notes: string[] = []
   const artifact = receipt.artifact
   const payload = receipt.signed_payload
+  const session: Json = isRecord(payload) && isRecord(payload.session) ? payload.session : {}
 
   if (!subtle) {
     checks.push({ id: 'signature', ok: false, detail: 'No Web Crypto in this runtime; nothing can be checked.' })
-    return { ok: false, status: 'unverifiable', kid, signer, signedTerms, checks }
+    return { ok: false, status: 'unverifiable', kid, signer, signedTerms, checks, notes }
   }
 
   if (!isRecord(artifact) || !isRecord(payload)) {
@@ -183,14 +249,7 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
             : 'The signature does not verify: the signed payload, the signature, or the key is not what was signed.',
         })
         signer = signerOf(kid, receipt.jwks, options.trustedKeys ?? ARBITER_KEYS)
-        checks.push({
-          id: 'signer',
-          ok: signer.kind === 'arbiter',
-          detail:
-            signer.kind === 'arbiter'
-              ? `Signed by ${signer.label} (${signer.mode} key ${kid}).`
-              : `Key ${kid} is not a Valyzen arbiter key: the signature proves only that whoever made this receipt signed it.`,
-        })
+        checks.push(signerCheck(signer, kid!, session, notes))
         if (signer.kind === 'arbiter' && signer.mode === 'test') {
           const allowed = options.allowTest === true
           checks.push({
@@ -204,7 +263,6 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
       }
     }
 
-    const session = isRecord(payload.session) ? payload.session : {}
     signedTerms = isRecord(payload.final_terms) ? (payload.final_terms as unknown as Terms) : null
     const termsOk = canonicalize(receipt.final_terms ?? null) === canonicalize(payload.final_terms ?? null)
     const idOk = session.session_id === receipt.session_id
@@ -235,7 +293,7 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
   }
 
   const ok = checks.every((c) => c.skipped || c.ok) && sigOk && signer.kind === 'arbiter'
-  return { ok, status, kid, signer, signedTerms, checks }
+  return { ok, status, kid, signer, signedTerms, checks, notes }
 }
 
 async function verifyChain(log: Json[], r: Receipt, subtle: SubtleCrypto): Promise<{ ok: boolean; detail: string }> {
