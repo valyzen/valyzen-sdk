@@ -323,3 +323,50 @@ def test_fr_sdk_003_a_hostile_kid_cannot_drive_the_terminal(tmp_path: Path) -> N
     )
     _, out = run_cli(["verify", _write(tmp_path, "r.json", receipt)])
     assert "\x1b" not in out
+
+
+EVIL = "A\x1b[31mRED\x1b]0;title\x07‮RLO LS PS NEL\x85BOM﻿ZW​TAG\U000e0041\x9b31m"
+
+
+def _unsafe(text: str) -> set[str]:
+    import unicodedata
+
+    return {
+        hex(ord(c))
+        for c in text
+        if ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp")
+    }
+
+
+def test_fr_sdk_003_cli_neutralises_invisible_and_format_characters(tmp_path: Path) -> None:
+    """The verifier's cli_attack.py: every receipt string field carries C0/C1, bidi,
+    line/paragraph separators, BOM, zero-width and tag characters."""
+    receipt = json.loads((FIXTURES / "v02" / "sandbox-receipt.json").read_text())
+    receipt["session_id"] = EVIL
+    receipt["state"] = "agreed" + EVIL
+    receipt["hosted"]["settlement"] = {EVIL: EVIL, "n": [EVIL]}
+    receipt["hosted"]["handoff"] = EVIL
+    receipt["jwks"]["keys"][0]["kid"] = EVIL
+    lines: list[str] = []
+    main(["verify", _write(tmp_path, "r.json", receipt)], out=lines.append)
+    out = "".join(lines)
+    assert _unsafe(out) == set()
+    assert "\\u202e" in out and "\\u2028" in out and "\\ufeff" in out and "\\U000e0041" in out
+
+
+def test_the_cli_reads_a_200k_deep_receipt_without_a_traceback(tmp_path: Path) -> None:
+    path = tmp_path / "deep.json"
+    path.write_text('{"state": "agreed", "x": ' + "[" * 200_000 + "]" * 200_000 + "}")
+    code, out = run_cli(["verify", str(path)])
+    assert code == 2 and "Cannot read input" in out and "Traceback" not in out
+
+
+def test_the_cli_never_prints_a_traceback(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import valyzen.cli as cli
+
+    def explode(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(cli, "verify_receipt", explode)
+    code, out = run_cli(["verify", str(FIXTURES / "dev-receipt.json")])
+    assert code == 1 and "RuntimeError" in out

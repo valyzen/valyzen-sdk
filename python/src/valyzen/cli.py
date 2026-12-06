@@ -10,9 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -36,19 +36,23 @@ MAX_MOVES = 12
 
 Out = Callable[[str], None]
 
-# C0 controls, DEL, C1 controls (0x9b is a one-byte CSI), and the bidi controls
-# that reorder text on screen (Trojan Source). Receipt fields are untrusted.
-_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+def _escape(c: str) -> str:
+    n = ord(c)
+    return f"\\x{n:02x}" if n < 0x100 else f"\\u{n:04x}" if n < 0x10000 else f"\\U{n:08x}"
+
+
+def _unsafe(c: str) -> bool:
+    # C0, DEL and C1 controls (0x9b is a one-byte CSI); format characters (Cf: bidi
+    # overrides as in Trojan Source, zero-width characters, BOM, tag characters);
+    # line and paragraph separators (Zl, Zp). Receipt and gateway text is untrusted.
+    n = ord(c)
+    return n < 0x20 or 0x7F <= n <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp")
 
 
 def safe(text: str) -> str:
-    """``text`` with every terminal control character shown as an escape (FR-SDK-003)."""
-    return _UNSAFE.sub(
-        lambda m: (
-            f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100 else f"\\u{ord(m.group()):04x}"
-        ),
-        text,
-    )
+    """``text`` with every control, format and separator character escaped (FR-SDK-003)."""
+    return "".join(_escape(c) if _unsafe(c) else c for c in text)
 
 
 def money(minor: int | None, currency: str = "USD") -> str:
@@ -261,8 +265,8 @@ def cmd_verify(args: argparse.Namespace, out: Out) -> int:
     try:
         receipt = json.loads(Path(args.receipt).read_text())
         log = json.loads(Path(args.log).read_text()) if args.log else None
-    except (OSError, ValueError) as exc:
-        out(f"Cannot read input: {exc}")
+    except (OSError, ValueError, RecursionError) as exc:
+        out(f"Cannot read input: {type(exc).__name__}: {str(exc)[:200]}")
         return 2
     if not isinstance(receipt, dict):
         out("A receipt is a JSON object.")
@@ -331,6 +335,9 @@ def main(argv: Sequence[str] | None = None, out: Out = print) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:  # never a traceback: say what failed, nothing more
+        out(f"Unexpected error: {type(exc).__name__}: {str(exc)[:200]}")
+        return 1
 
 
 if __name__ == "__main__":
