@@ -155,7 +155,7 @@ def report(v: Verification, receipt: dict[str, Any], out: Out) -> None:
     if v.settlement is not None:
         out(
             f"  – {'settlement':<18}merchant-reported, not covered by the signature: "
-            f"{_fields(v.settlement['data'])}"
+            f"{v.settlement.get('shown') or _fields(v.settlement['data'])}"
         )
     for note in v.notes:
         out(f"  – {'note':<18}{note}")

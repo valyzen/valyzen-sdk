@@ -313,6 +313,16 @@ def test_fr_sdk_003_cli_shows_settlement_as_unsigned_and_neutralises_control_cha
     assert sum("Verified offline" in ln and "fake" not in ln for ln in out.splitlines()) == 1
 
 
+def test_fr_sdk_003_cli_says_a_too_large_settlement_is_too_large(tmp_path: Path) -> None:
+    receipt = json.loads((FIXTURES / "dev-receipt.json").read_text())
+    receipt["hosted"]["settlement"] = {"blob": "x" * 200_000}
+    code, out = run_cli(["verify", "--allow-test", _write(tmp_path, "r.json", receipt)])
+    assert code == 0  # settlement never changes the verdict
+    line = next(line for line in out.splitlines() if "settlement" in line)
+    assert "present, too large or deep to show" in line
+    assert "null" not in line
+
+
 def test_fr_sdk_003_a_hostile_kid_cannot_drive_the_terminal(tmp_path: Path) -> None:
     receipt = json.loads((FIXTURES / "forged-receipt.json").read_text())
     import base64 as b64
