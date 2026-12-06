@@ -115,7 +115,7 @@ gateway holds the buyer's commitment for you: `buyer_commitment_by: gateway` on 
 | `js/` | npm `@valyzen/sdk`: zero-dependency client and offline verifier |
 | `fixtures/` | real and forged receipts, v0.2 receipt and log pairs, and `cases.json`: the verdicts both test suites must agree on |
 
-Status: 0.1.0, against the production gateway (api.valyzen.ai) and its sandbox store.
+Status: 0.2.0, against the production gateway (api.valyzen.ai) and its sandbox store.
 
 Contract tests against a live sandbox are opt-in: `VALYZEN_API_KEY=… uv run pytest -m contract`.
 Releases publish from `.github/workflows/release.yml` through trusted publishing (GitHub OIDC),
