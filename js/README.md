@@ -27,8 +27,12 @@ if (result.ok) console.log(result.signedTerms, await verifyLink(receipt))
 ```
 
 `result.ok` is true only when the signature verifies, the signing key is a pinned Valyzen
-arbiter key (a live one, unless you pass `allowTest`), and the receipt's terms are the signed ones. `result.status === 'valid'` is
-the signature alone: anyone can sign a receipt with their own key.
+arbiter key (a live one, unless you pass `allowTest`; a retired one only for receipts signed
+before it retired), the receipt's terms are the signed ones, and, given `{ log }`, the whole
+chain from the signed genesis to the signed agreement holds (`{ partial: true }` accepts a
+tail and says so). `result.status === 'valid'` is the signature alone: anyone can sign a
+receipt with their own key. `result.settlement` is merchant-reported and not signed, and it
+never changes `ok`. Details: https://github.com/valyzen/valyzen-sdk#what-verified-means
 
 In browsers, pass the key from your server, never ship a secret key (`vz_sk_…`) to a page.
 
