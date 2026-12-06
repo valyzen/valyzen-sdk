@@ -5,9 +5,15 @@
  * canonical bytes of `signed_payload`; `jwks` carries the key by kid. Checks:
  * header · key · signature · signer (a pinned Valyzen key; a retired key only for
  * receipts whose SIGNED v0.2 agreed_at is before its retirement) · mode (test keys
- * only with allowTest) · terms · chain (with the session log; needs the signed
- * chain head). Act on `ok` and `signedTerms`, never on `status`
- * alone: a forger's own key produces a valid signature too.
+ * only with allowTest) · terms · chain (with the session log: the receipt v0.2
+ * verifier rules, FR-SDK-002, a port of valyzen-gateway `verify_chain_v02`:
+ * links, the signed chain head, the signed session.agree byte for byte, and in
+ * full mode, the default, the signed genesis and length; `{ partial: true }`
+ * accepts a tail and says so; a 0.1 receipt passes only as a partial export).
+ * Act on `ok` and `signedTerms`, never on `status` alone: a forger's own key
+ * produces a valid signature too. Only signed values are compared: the
+ * top-level `chain` is not signed, and `hosted.settlement` is reported as
+ * merchant evidence that never changes `ok` (FR-SDK-003).
  */
 import { ARBITER_KEYS, signerOf, type ArbiterKey, type Signer } from './keys.js'
 
@@ -38,6 +44,8 @@ export interface Receipt extends Json {
   signed_payload?: { final_terms: Terms; session: Json } | null
   jwks?: { keys: Jwk[] }
   mode?: string
+  /** The gateway's report (settlement, hand-off, …): not covered by the signature. */
+  hosted?: Json | null
 }
 
 export interface Check {
@@ -59,6 +67,17 @@ export interface VerifyResult {
   checks: Check[]
   /** Information that never changes `ok` (a retired key on a 0.1 receipt, …). */
   notes: string[]
+  /** `signed_payload.session.receipt_version` ('0.1' when absent); null when unsigned. */
+  receiptVersion: string | null
+  /** `hosted.settlement` as merchant evidence, never proof; null when absent. */
+  settlement: Settlement | null
+}
+
+/** A settlement the merchant reported: outside the signature, so data, not proof. */
+export interface Settlement {
+  signed: false
+  evidence: 'merchant_reported'
+  data: unknown
 }
 
 export interface VerifyOptions {
@@ -71,13 +90,28 @@ export interface VerifyOptions {
    * test key can make one, so they prove nothing to a third party.
    */
   allowTest?: boolean
+  /**
+   * Accept a contiguous tail of the log that ends in the signed agreement
+   * (FR-SDK-002 rule 7). Off by default: the chain must run from the signed
+   * genesis and hold exactly the signed number of envelopes.
+   */
+  partial?: boolean
   subtle?: SubtleCrypto
 }
 
+const RECEIPT_VERSION = '0.2'
+const NO_BUYER_LIMIT = 'merchant verified; the buyer set no private limit'
+
+
 const isRecord = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** RFC 8785 canonical JSON for the value space JSON.stringify covers. */
+/**
+ * RFC 8785 canonical JSON for the value space JSON.stringify covers. Throws on
+ * what RFC 8785 cannot express (NaN, ±Infinity, BigInt), as the Python SDK does.
+ */
 export function canonicalize(value: unknown): string {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError('not canonicalisable: non-finite number')
+  if (typeof value === 'bigint') throw new TypeError('not canonicalisable: BigInt')
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
   if (Array.isArray(value)) return `[${value.map((v) => canonicalize(v)).join(',')}]`
   const obj = value as Json
@@ -187,10 +221,11 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
   const artifact = receipt.artifact
   const payload = receipt.signed_payload
   const session: Json = isRecord(payload) && isRecord(payload.session) ? payload.session : {}
+  const receiptVersion = isRecord(payload) ? (typeof session.receipt_version === 'string' ? session.receipt_version : '0.1') : null
 
   if (!subtle) {
     checks.push({ id: 'signature', ok: false, detail: 'No Web Crypto in this runtime; nothing can be checked.' })
-    return { ok: false, status: 'unverifiable', kid, signer, signedTerms, checks, notes }
+    return { ok: false, status: 'unverifiable', kid, signer, signedTerms, checks, notes, receiptVersion, settlement: null }
   }
 
   if (!isRecord(artifact) || !isRecord(payload)) {
@@ -264,7 +299,7 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
     }
 
     signedTerms = isRecord(payload.final_terms) ? (payload.final_terms as unknown as Terms) : null
-    const termsOk = canonicalize(receipt.final_terms ?? null) === canonicalize(payload.final_terms ?? null)
+    const termsOk = same(receipt.final_terms ?? null, payload.final_terms ?? null)
     const idOk = session.session_id === receipt.session_id
     checks.push({
       id: 'terms',
@@ -278,48 +313,135 @@ export async function verifyReceipt(receipt: Receipt, options: VerifyOptions = {
     })
   }
 
-  if (!options.log) {
-    const chain = receipt.chain
+  if (options.log === undefined || options.log === null) {
+    const length = session.chain_length
     checks.push({
       id: 'chain',
       ok: false,
       skipped: true,
-      detail: chain
-        ? `Pass the session log to verify the chain; the receipt names head ${chain.head.slice(0, 23)}… over ${chain.length} envelopes.`
-        : 'Pass the session log to verify the chain.',
+      detail:
+        receiptVersion === RECEIPT_VERSION && isInt(length)
+          ? `Pass the session log to verify the chain; the signature covers ${length + 1} envelopes.`
+          : 'Pass the session log to verify the chain.',
     })
   } else {
-    checks.push({ id: 'chain', ...(await verifyChain(options.log, receipt, subtle)) })
+    checks.push({ id: 'chain', ...(await verifyChain(receipt, options.log, options.partial === true, subtle)) })
   }
+
+  const hosted: Json = isRecord(receipt.hosted) ? receipt.hosted : {}
+  if (hosted.buyer_commitment_by === 'gateway') notes.push(NO_BUYER_LIMIT) // rule 9: I3 held for the merchant only
+  if (hosted.handoff !== undefined && hosted.handoff !== null) {
+    notes.push('The hand-off is merchant-reported and not covered by the signature.')
+  }
+  const settlement: Settlement | null =
+    hosted.settlement === undefined || hosted.settlement === null
+      ? null
+      : { signed: false, evidence: 'merchant_reported', data: structuredClone(hosted.settlement) }
 
   const ok = checks.every((c) => c.skipped || c.ok) && sigOk && signer.kind === 'arbiter'
-  return { ok, status, kid, signer, signedTerms, checks, notes }
+  return { ok, status, kid, signer, signedTerms, checks, notes, receiptVersion, settlement }
 }
 
-async function verifyChain(log: Json[], r: Receipt, subtle: SubtleCrypto): Promise<{ ok: boolean; detail: string }> {
-  if (!Array.isArray(log) || log.length === 0 || !log.every(isRecord)) {
-    return { ok: false, detail: 'The log must be a non-empty array of envelopes.' }
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+
+/** Equal as canonical JSON; false when either side is not canonicalisable. */
+function same(a: unknown, b: unknown): boolean {
+  try {
+    return canonicalize(a) === canonicalize(b)
+  } catch {
+    return false
   }
-  for (let i = 1; i < log.length; i++) {
-    if (log[i]!.prev_hash !== (await commit(log[i - 1], subtle))) {
-      return { ok: false, detail: `Envelope ${i} (${String(log[i]!.type)}) does not link to the one before it.` }
+}
+
+function canonicalisable(...values: unknown[]): boolean {
+  try {
+    for (const v of values) canonicalize(v)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const hasOwn = (o: Json, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+
+type ChainResult = { ok: boolean; detail: string }
+
+/** Rules 2–8 of the receipt v0.2 verifier rules: same order and reasons as the Python SDK and the gateway. */
+async function verifyChain(r: Receipt, log: unknown, partial: boolean, subtle: SubtleCrypto): Promise<ChainResult> {
+  const payload = r.signed_payload
+  if (!isRecord(payload) || !isRecord(payload.session)) return { ok: false, detail: 'no signed payload: nothing binds the log' }
+  const meta = payload.session
+  if (!Array.isArray(log) || log.length === 0 || !log.every(isRecord)) {
+    return { ok: false, detail: 'the log must be a non-empty list of envelopes' }
+  }
+  const entries = log as Json[]
+  let hashes: string[]
+  try {
+    hashes = await Promise.all(entries.map((e) => commit(e, subtle)))
+  } catch {
+    return { ok: false, detail: 'an envelope is not canonicalisable' }
+  }
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i]!.prev_hash !== hashes[i - 1]) return { ok: false, detail: `envelope ${i} does not link to envelope ${i - 1}` }
+  }
+  if (entries.length < 2 || hashes[hashes.length - 2] !== meta.chain_head) {
+    return { ok: false, detail: 'the envelope before the last is not the signed chain head' }
+  }
+  const problem = agreeProblem(r, payload, meta, entries[entries.length - 1]!)
+  if (meta.receipt_version !== RECEIPT_VERSION) {
+    if (problem === null && partial) {
+      return {
+        ok: true,
+        detail: '0.1 receipt: the tail links to the signed chain head; its start and length are not signed, so this proves the tail only',
+      }
+    }
+    return {
+      ok: false,
+      detail: problem ?? '0.1 receipt: the start and length of the chain are not signed; verify it as a partial (tail) export',
     }
   }
-  const head = await commit(log[log.length - 1], subtle)
-  if (r.chain && r.chain.head !== head) {
-    return { ok: false, detail: 'Every link holds, but the last envelope is not the head the receipt names.' }
+  if (problem !== null) return { ok: false, detail: problem }
+  const length = meta.chain_length
+  if (!isInt(length)) return { ok: false, detail: 'the signed chain_length is missing' }
+  if (partial) {
+    if (entries.length > length + 1) return { ok: false, detail: 'the log is longer than the signed chain' }
+    return {
+      ok: true,
+      detail: `partial: the last ${entries.length} of ${length + 1} envelopes, linked and ending in the signed agreement; earlier rounds are not shown`,
+    }
   }
-  if (r.chain && r.chain.length !== log.length) {
-    return { ok: false, detail: `The receipt names ${r.chain.length} envelopes; the log holds ${log.length}.` }
+  if (hasOwn(entries[0]!, 'prev_hash')) return { ok: false, detail: 'the first envelope has a prev_hash: not genesis' }
+  if (entries[0]!.type !== 'session.open') return { ok: false, detail: 'the first envelope is not session.open' }
+  if (hashes[0] !== meta.genesis_hash) return { ok: false, detail: 'the first envelope is not the signed genesis' }
+  if (entries.length !== length + 1) {
+    return { ok: false, detail: `the log holds ${entries.length} envelopes; the signature says ${length + 1}` }
   }
-  // receipt.chain is not signed; only the signed chain head binds the log to
-  // the arbiter's signature, so without it the chain proves nothing.
-  const signedHead = r.signed_payload?.session?.chain_head
-  if (typeof signedHead !== 'string') {
-    return { ok: false, detail: 'The receipt has no signed chain head, so the log cannot be tied to the signature.' }
+  return { ok: true, detail: `full: ${entries.length} envelopes from the signed genesis to the signed agreement, each linked to its predecessor` }
+}
+
+/** Why the last envelope is not the agreement the arbiter signed, or null. */
+function agreeProblem(r: Receipt, payload: Json, meta: Json, agree: Json): string | null {
+  if (agree.type !== 'session.agree') return 'the last envelope is not session.agree'
+  if (agree.prev_hash !== meta.chain_head) return 'session.agree does not follow the signed chain head'
+  const body = agree.payload
+  if (!isRecord(body)) return 'session.agree has no payload'
+  const sender = agree.sender
+  if (
+    !canonicalisable(body.final_terms, payload.final_terms, body.session_metadata, meta, body.agreement_artifact, r.artifact) ||
+    !canonicalisable(isRecord(sender) ? sender.agent_id : null, agree.session_id, agree.message_id, agree.timestamp, body.next_step)
+  ) {
+    return 'session.agree is not canonicalisable'
   }
-  if (log.length < 2 || signedHead !== (await commit(log[log.length - 2], subtle))) {
-    return { ok: false, detail: 'The signed chain head is not the hash of the envelope before session.agree.' }
+  if (!same(body.final_terms, payload.final_terms)) return 'session.agree carries terms other than the signed terms'
+  if (!same(body.session_metadata, meta)) return 'session.agree carries metadata other than the signed metadata'
+  if (!same(body.agreement_artifact, r.artifact)) return "session.agree carries a signature other than the receipt's"
+  if (!isRecord(sender) || sender.role !== 'arbiter') return 'session.agree was not sent by the arbiter'
+  if (!same(sender.agent_id, meta.arbiter_agent_id)) return 'session.agree was sent by another arbiter'
+  if (!same(agree.session_id, meta.session_id)) return 'session.agree belongs to another session'
+  if (meta.receipt_version === RECEIPT_VERSION) {
+    if (!same(agree.message_id, meta.agree_message_id)) return 'session.agree has another message_id than the signed one'
+    if (!same(agree.timestamp, meta.agreed_at)) return 'session.agree has another timestamp than the signed one'
+    if (!same(body.next_step, meta.next_step)) return 'session.agree has another next_step than the signed one'
   }
-  return { ok: true, detail: `${log.length} envelopes, each linked to its predecessor; the last is the head the receipt names.` }
+  return null
 }

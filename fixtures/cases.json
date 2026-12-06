@@ -1,0 +1,1202 @@
+{
+ "_about": "FR-SDK-002/003 shared verdicts: python/tests/test_shared_cases.py and js/test/shared.test.ts run every case and must agree. Each case loads a receipt (and log) from fixtures/, applies ops in order to copies, verifies with the options, and checks expect. trust: 'embedded' pins the receipt's own key as a test key; {embedded, retired_at} also retires it; {kid, x} pins that pair; absent or null uses the SDK's pinned keys. Ops: drop_first/drop_last n; set/delete on log|receipt at path (negative indices count from the end); insert_copy from->at; swap i j; replace_log value; chain_from_log sets the unsigned receipt.chain to match the (cut) log. expect: ok, chain_ok (true|false|'skipped'), chain (substring of the chain detail), signer_ok, signer (substring), mode_ok, note / no_note (substring of any note), receipt_version, settlement (null or the evidence value).",
+ "cases": [
+  {
+   "name": "v02 whole log, full mode",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "full: 13 envelopes",
+    "receipt_version": "0.2",
+    "note": "merchant verified; the buyer set no private limit",
+    "settlement": null
+   }
+  },
+  {
+   "name": "v02 without a log: chain skipped",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": null,
+   "trust": "embedded",
+   "allow_test": true,
+   "expect": {
+    "ok": true,
+    "chain_ok": "skipped",
+    "receipt_version": "0.2"
+   }
+  },
+  {
+   "name": "v02 whole log, partial mode",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "partial: the last 13 of 13"
+   }
+  },
+  {
+   "name": "attack 1: first envelope dropped, full",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 1
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "not genesis"
+   }
+  },
+  {
+   "name": "attack 1: first 3 envelopes dropped, full",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 3
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "not genesis"
+   }
+  },
+  {
+   "name": "attack 1: first 3 envelopes dropped, partial",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 3
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "partial: the last 10 of 13"
+   }
+  },
+  {
+   "name": "attack 1: cut log re-rooted as session.open without prev_hash",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 1
+    },
+    {
+     "op": "delete",
+     "on": "log",
+     "path": [
+      0,
+      "prev_hash"
+     ]
+    },
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      0,
+      "type"
+     ],
+     "value": "session.open"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "envelope 1 does not link to envelope 0"
+   }
+  },
+  {
+   "name": "attack 2: envelope inserted",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "insert_copy",
+     "from": 4,
+     "at": 5
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "does not link"
+   }
+  },
+  {
+   "name": "attack 2: envelopes reordered",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "swap",
+     "i": 4,
+     "j": 5
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "does not link"
+   }
+  },
+  {
+   "name": "attack 2: middle envelope edited",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      5,
+      "payload",
+      "fairness_score"
+     ],
+     "value": "0.5000"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "envelope 6 does not link to envelope 5"
+   }
+  },
+  {
+   "name": "attack 2: envelope inserted, partial",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "insert_copy",
+     "from": 4,
+     "at": 5
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "does not link"
+   }
+  },
+  {
+   "name": "attack 3: agree with other terms",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "final_terms",
+      "price",
+      "amount_minor"
+     ],
+     "value": 100
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "terms other than the signed terms"
+   }
+  },
+  {
+   "name": "attack 3: agree with other terms, partial",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "final_terms",
+      "price",
+      "amount_minor"
+     ],
+     "value": 100
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "terms other than the signed terms"
+   }
+  },
+  {
+   "name": "attack 3: agree with other metadata",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "session_metadata",
+      "rounds_completed"
+     ],
+     "value": 1
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "metadata other than the signed metadata"
+   }
+  },
+  {
+   "name": "attack 3: agree with another artifact",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "agreement_artifact",
+      "signature"
+     ],
+     "value": "AAAA"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "signature other than the receipt's"
+   }
+  },
+  {
+   "name": "attack 3: agree sent by the merchant",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "sender",
+      "role"
+     ],
+     "value": "merchant"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "not sent by the arbiter"
+   }
+  },
+  {
+   "name": "attack 3: agree sent by another arbiter",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "sender",
+      "agent_id"
+     ],
+     "value": "arbiter.evil.example"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "sent by another arbiter"
+   }
+  },
+  {
+   "name": "attack 3: agree for another session",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "session_id"
+     ],
+     "value": "01OTHERSESSION"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "belongs to another session"
+   }
+  },
+  {
+   "name": "attack 3: agree with another message_id",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "message_id"
+     ],
+     "value": "01OTHERMESSAGE"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "another message_id than the signed one"
+   }
+  },
+  {
+   "name": "attack 3: agree with another timestamp",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "timestamp"
+     ],
+     "value": "2026-12-06T02:06:57Z"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "another timestamp than the signed one"
+   }
+  },
+  {
+   "name": "attack 3: agree with another next_step",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "next_step"
+     ],
+     "value": {
+      "protocol": "manual",
+      "handoff_url_or_tool": "https://evil.example/pay"
+     }
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "another next_step than the signed one"
+   }
+  },
+  {
+   "name": "attack 3: agree without next_step",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "delete",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "next_step"
+     ]
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "another next_step than the signed one"
+   }
+  },
+  {
+   "name": "attack 3: last envelope is not session.agree",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "type"
+     ],
+     "value": "session.close"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the last envelope is not session.agree"
+   }
+  },
+  {
+   "name": "attack 3: agree without payload",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "delete",
+     "on": "log",
+     "path": [
+      -1,
+      "payload"
+     ]
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "session.agree has no payload"
+   }
+  },
+  {
+   "name": "attack 3: log ends before the agreement",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_last",
+     "n": 1
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the envelope before the last is not the signed chain head"
+   }
+  },
+  {
+   "name": "attack 4: log longer than the signed chain, partial",
+   "receipt": "v02/short-receipt.json",
+   "log": "v02/short-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log is longer than the signed chain"
+   }
+  },
+  {
+   "name": "attack 4: log longer than the signed chain, full",
+   "receipt": "v02/short-receipt.json",
+   "log": "v02/short-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log holds 13 envelopes; the signature says 12"
+   }
+  },
+  {
+   "name": "attack 5: unsigned receipt.chain edited to match a cut log",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 3
+    },
+    {
+     "op": "chain_from_log"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "not genesis"
+   }
+  },
+  {
+   "name": "attack 5: unsigned receipt.chain edited to a wrong head on a whole log",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "chain"
+     ],
+     "value": {
+      "head": "sha256:00",
+      "length": 99,
+      "retention_days": 90
+     }
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "full: 13 envelopes"
+   }
+  },
+  {
+   "name": "attack 6: our receipt without trusting its key",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": null,
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false,
+    "signer": "not a Valyzen arbiter key"
+   }
+  },
+  {
+   "name": "attack 6: pinned kid with a different x",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": {
+    "kid": "ephemeral-test",
+    "x": "Er_WT_nxhGzA8212gQp8dCBwvQRC4TmT1s8n185Znyg"
+   },
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false
+   }
+  },
+  {
+   "name": "attack 6: test key without allow_test",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": false,
+   "expect": {
+    "ok": false,
+    "mode_ok": false,
+    "chain_ok": true
+   }
+  },
+  {
+   "name": "attack 6: forged receipt (unpinned key, valid signature)",
+   "receipt": "forged-receipt.json",
+   "log": null,
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false
+   }
+  },
+  {
+   "name": "attack 6: forged kid receipt",
+   "receipt": "forged-kid-receipt.json",
+   "log": null,
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false
+   }
+  },
+  {
+   "name": "attack 7: retired key, signed after retirement",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": {
+    "embedded": true,
+    "retired_at": "2026-11-25T00:00:00Z"
+   },
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false,
+    "signer": "retired",
+    "chain_ok": true
+   }
+  },
+  {
+   "name": "attack 7: retired key, signed at the retirement instant",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": {
+    "embedded": true,
+    "retired_at": "2026-12-06T02:06:56Z"
+   },
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "signer_ok": false
+   }
+  },
+  {
+   "name": "attack 7: retired key, signed before retirement",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": {
+    "embedded": true,
+    "retired_at": "2027-01-01T00:00:00Z"
+   },
+   "allow_test": true,
+   "expect": {
+    "ok": true,
+    "signer_ok": true,
+    "signer": "before the key was retired"
+   }
+  },
+  {
+   "name": "attack 7: 0.1 receipt on a retired key",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": {
+    "embedded": true,
+    "retired_at": "2026-11-25T00:00:00Z"
+   },
+   "allow_test": true,
+   "partial": true,
+   "expect": {
+    "ok": true,
+    "signer_ok": true,
+    "signer": "not signed",
+    "note": "retired"
+   }
+  },
+  {
+   "name": "attack 8: settlement present",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "hosted",
+      "settlement"
+     ],
+     "value": {
+      "order_id": "A-1\u001b[2J\u001b]0;pwned\u000731m",
+      "line_amount_minor": 39982,
+      "currency": "USD",
+      "recorded_at": "2026-12-06T02:10:00Z"
+     }
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "settlement": "merchant_reported"
+   }
+  },
+  {
+   "name": "attack 8: settlement tampered",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "hosted",
+      "settlement"
+     ],
+     "value": {
+      "order_id": "A-1",
+      "line_amount_minor": 1,
+      "currency": "USD"
+     }
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "settlement": "merchant_reported"
+   }
+  },
+  {
+   "name": "attack 8: settlement does not rescue a cut log",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 3
+    },
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "hosted",
+      "settlement"
+     ],
+     "value": {
+      "order_id": "A-1",
+      "line_amount_minor": 39982
+     }
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "settlement": "merchant_reported"
+   }
+  },
+  {
+   "name": "attack 8: settlement on an unpinned receipt stays not ok",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": null,
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "hosted",
+      "settlement"
+     ],
+     "value": {
+      "order_id": "A-1"
+     }
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "settlement": "merchant_reported"
+   }
+  },
+  {
+   "name": "attack 8: no hosted block",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "delete",
+     "on": "receipt",
+     "path": [
+      "hosted"
+     ]
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "settlement": null,
+    "no_note": "merchant verified"
+   }
+  },
+  {
+   "name": "rule 9: the buyer committed its own limit",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "hosted",
+      "buyer_commitment_by"
+     ],
+     "value": "buyer"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "no_note": "merchant verified"
+   }
+  },
+  {
+   "name": "attack 9: empty log",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "replace_log",
+     "value": []
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log must be a non-empty list of envelopes"
+   }
+  },
+  {
+   "name": "attack 9: log is an object",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "replace_log",
+     "value": {
+      "0": {
+       "type": "session.agree"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log must be a non-empty list of envelopes"
+   }
+  },
+  {
+   "name": "attack 9: log is a string",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "replace_log",
+     "value": "session.agree"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log must be a non-empty list of envelopes"
+   }
+  },
+  {
+   "name": "attack 9: log of non-envelopes",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "replace_log",
+     "value": [
+      1,
+      2
+     ]
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the log must be a non-empty list of envelopes"
+   }
+  },
+  {
+   "name": "attack 9: single-envelope log, full",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 12
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the envelope before the last is not the signed chain head"
+   }
+  },
+  {
+   "name": "attack 9: single-envelope log, partial",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 12
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "the envelope before the last is not the signed chain head"
+   }
+  },
+  {
+   "name": "0.1 receipt, full mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "partial (tail) export",
+    "receipt_version": "0.1"
+   }
+  },
+  {
+   "name": "0.1 receipt, partial mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "tail only",
+    "receipt_version": "0.1"
+   }
+  },
+  {
+   "name": "0.1 receipt, cut tail, partial mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "drop_first",
+     "n": 3
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "chain_ok": true,
+    "chain": "tail only"
+   }
+  },
+  {
+   "name": "0.1 receipt, forged agree terms, partial mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "final_terms",
+      "price",
+      "amount_minor"
+     ],
+     "value": 100
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "terms other than the signed terms"
+   }
+  },
+  {
+   "name": "0.1 receipt, forged agree terms, full mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "log",
+     "path": [
+      -1,
+      "payload",
+      "final_terms",
+      "price",
+      "amount_minor"
+     ],
+     "value": 100
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "terms other than the signed terms"
+   }
+  },
+  {
+   "name": "0.1 receipt, envelope reordered, partial mode",
+   "receipt": "v01/tail-receipt.json",
+   "log": "v01/tail-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "partial": true,
+   "ops": [
+    {
+     "op": "swap",
+     "i": 4,
+     "j": 5
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "does not link"
+   }
+  },
+  {
+   "name": "dev receipt (0.1, pinned dev key), no log",
+   "receipt": "dev-receipt.json",
+   "log": null,
+   "allow_test": true,
+   "expect": {
+    "ok": true,
+    "chain_ok": "skipped",
+    "receipt_version": "0.1",
+    "signer_ok": true
+   }
+  },
+  {
+   "name": "receipt top-level terms edited",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "final_terms",
+      "price",
+      "amount_minor"
+     ],
+     "value": 100
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": true
+   }
+  },
+  {
+   "name": "closed session with a log: nothing binds it",
+   "receipt": "v02/sandbox-receipt.json",
+   "log": "v02/sandbox-log.json",
+   "trust": "embedded",
+   "allow_test": true,
+   "ops": [
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "state"
+     ],
+     "value": "closed"
+    },
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "artifact"
+     ],
+     "value": null
+    },
+    {
+     "op": "set",
+     "on": "receipt",
+     "path": [
+      "signed_payload"
+     ],
+     "value": null
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "chain_ok": false,
+    "chain": "no signed payload: nothing binds the log",
+    "receipt_version": null
+   }
+  }
+ ]
+}

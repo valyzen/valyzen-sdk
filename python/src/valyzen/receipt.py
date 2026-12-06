@@ -12,17 +12,26 @@ A receipt is self-contained: ``artifact`` is a detached Ed25519 JWS (RFC 7797,
                 ``agreed_at``) is before its retirement (FR-SDK-001)
 * ``mode``      a test-mode (sandbox) key only counts with ``allow_test=True``
 * ``terms``     ``final_terms`` and ``session_id`` equal what was signed
-* ``chain``     with the session log: every envelope links to the one before
-                (``prev_hash``), the last is the head the receipt names, and the
-                signed chain head (required) is the envelope before ``session.agree``
+* ``chain``     with the session log, the receipt v0.2 verifier rules
+                (FR-SDK-002, valyzen-docs ``core/gateway/sdks``): every envelope
+                links to the one before; the one before the last is the signed
+                chain head; the last is the ``session.agree`` the arbiter signed,
+                byte for byte. Full mode (the default) also demands the signed
+                genesis and the signed length; ``partial=True`` accepts a
+                contiguous tail and says so. A 0.1 receipt signs no genesis or
+                length, so it can only pass as a partial (tail) export.
 
-Only signed fields are evidence: ``final_terms`` is read from
-``signed_payload``. Verdicts, invariants and the rest are the gateway's report.
+Only signed fields are evidence: ``final_terms`` and the chain binding are read
+from ``signed_payload``; the top-level ``chain`` is not signed and is never
+compared. Verdicts, invariants, ``hosted.settlement`` and ``hosted.handoff``
+are the gateway's report: :attr:`Verification.settlement` carries the
+settlement as merchant-reported data that never affects ``ok`` (FR-SDK-003).
 """
 
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import re
@@ -40,6 +49,10 @@ from valyzen.keys import ARBITER_KEYS, ArbiterKey, Signer, signer_of
 __all__ = ["Check", "Verification", "canonical_bytes", "commit", "verify_receipt"]
 
 Status = Literal["valid", "invalid", "unverifiable", "unsigned"]
+
+RECEIPT_VERSION = "0.2"
+LEGACY_RECEIPT_VERSION = "0.1"
+NO_BUYER_LIMIT = "merchant verified; the buyer set no private limit"
 
 
 @dataclass(frozen=True)
@@ -64,6 +77,11 @@ class Verification:
     signed_terms: dict[str, Any] | None = None
     #: Information that never changes ``ok`` (a retired key on a 0.1 receipt, …).
     notes: list[str] = field(default_factory=list)
+    #: ``signed_payload.session.receipt_version`` ("0.1" when absent); None unsigned.
+    receipt_version: str | None = None
+    #: ``hosted.settlement`` as merchant evidence, never proof: ``{"signed": False,
+    #: "evidence": "merchant_reported", "data": <the raw fields>}``, or None.
+    settlement: dict[str, Any] | None = None
 
     def __getitem__(self, key: str) -> Any:
         # Dict-style access for callers of the 0.0 gateway SDK.
@@ -176,8 +194,14 @@ def verify_receipt(
     log: Sequence[Mapping[str, Any]] | None = None,
     trusted_keys: Mapping[str, ArbiterKey] = ARBITER_KEYS,
     allow_test: bool = False,
+    partial: bool = False,
 ) -> Verification:
     """Verify a receipt (and its session log, if given) offline.
+
+    With a log, the chain check demands the whole session by default (FR-SDK-002):
+    from the signed genesis to the signed agreement, exactly the signed length.
+    ``partial=True`` accepts a contiguous tail ending in the signed agreement and
+    says so in the chain check's detail; a 0.1 receipt passes only that way.
 
     Test-mode receipts (sandbox, free test keys) are never ``ok`` unless
     ``allow_test=True``: anyone can mint one, so they prove nothing to a third
@@ -198,6 +222,10 @@ def verify_receipt(
     notes: list[str] = []
     meta = payload.get("session") if isinstance(payload, dict) else None
     session: Mapping[str, Any] = meta if isinstance(meta, dict) else {}
+    receipt_version: str | None = None
+    if isinstance(payload, dict):
+        version = session.get("receipt_version")
+        receipt_version = version if isinstance(version, str) else LEGACY_RECEIPT_VERSION
 
     if not isinstance(artifact, dict) or not isinstance(payload, dict):
         agreed = state == "agreed"
@@ -316,18 +344,33 @@ def verify_receipt(
             )
         )
 
-    chain = receipt.get("chain") if isinstance(receipt.get("chain"), dict) else None
     if log is None:
+        length = session.get("chain_length")
         hint = (
-            f"Pass the session log to verify the chain; the receipt names head "
-            f"{str(chain.get('head'))[:23]}… over {chain.get('length')} envelopes."
-            if chain
+            f"Pass the session log to verify the chain; the signature covers "
+            f"{length + 1} envelopes."
+            if receipt_version == RECEIPT_VERSION and _is_int(length)
             else "Pass the session log to verify the chain."
         )
         checks.append(Check("chain", False, hint, skipped=True))
     else:
-        ok, detail = _verify_chain(list(log), chain, payload if isinstance(payload, dict) else None)
-        checks.append(Check("chain", ok, detail))
+        chain_ok, detail = _verify_chain(receipt, log, partial=partial)
+        checks.append(Check("chain", chain_ok, detail))
+
+    hosted = receipt.get("hosted") if isinstance(receipt.get("hosted"), dict) else {}
+    if hosted.get("buyer_commitment_by") == "gateway":
+        notes.append(NO_BUYER_LIMIT)  # rule 9: I3 held for the merchant only
+    if hosted.get("handoff") is not None:
+        notes.append("The hand-off is merchant-reported and not covered by the signature.")
+    settlement = (
+        {
+            "signed": False,
+            "evidence": "merchant_reported",
+            "data": copy.deepcopy(hosted["settlement"]),
+        }
+        if hosted.get("settlement") is not None
+        else None
+    )
 
     ok = all(c.ok for c in checks if not c.skipped) and sig_ok and signer.kind == "arbiter"
     return Verification(
@@ -338,46 +381,140 @@ def verify_receipt(
         checks=checks,
         signed_terms=signed_terms,
         notes=notes,
+        receipt_version=receipt_version,
+        settlement=settlement,
     )
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+_CANON_ERRORS = (rfc8785.CanonicalizationError, TypeError, ValueError, RecursionError)
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal as canonical JSON (so ``1`` and ``True`` differ, as in the JS SDK)."""
+    return canonical_bytes(a) == canonical_bytes(b)
 
 
 def _verify_chain(
-    log: list[Mapping[str, Any]],
-    chain: Mapping[str, Any] | None,
-    payload: Mapping[str, Any] | None,
+    receipt: Mapping[str, Any], log: Any, *, partial: bool = False
 ) -> tuple[bool, str]:
-    if not log or not all(isinstance(e, Mapping) for e in log):
-        return False, "The log must be a non-empty list of envelopes."
+    """Rules 2-8 of the receipt v0.2 verifier rules (FR-SDK-002).
+
+    A port of ``verify_chain_v02`` in valyzen-gateway ``hosted/receipt_v02.py``:
+    the same order and the same reasons. It compares the log only with SIGNED
+    values; the result counts only alongside a signature by a pinned key, which
+    :func:`verify_receipt` requires for ``ok``.
+    """
+    payload = receipt.get("signed_payload")
+    meta = payload.get("session") if isinstance(payload, Mapping) else None
+    if not isinstance(payload, Mapping) or not isinstance(meta, Mapping):
+        return False, "no signed payload: nothing binds the log"
+    if (
+        not isinstance(log, (list, tuple))
+        or not log
+        or not all(isinstance(e, Mapping) for e in log)
+    ):
+        return False, "the log must be a non-empty list of envelopes"
+    entries: list[Mapping[str, Any]] = list(log)
     try:
-        for i in range(1, len(log)):
-            if log[i].get("prev_hash") != commit(log[i - 1]):
-                return (
-                    False,
-                    f"Envelope {i} ({log[i].get('type')}) does not link to the one before it.",
-                )
-        head = commit(log[-1])
-        before_agree = commit(log[-2]) if len(log) >= 2 else None
-    except rfc8785.CanonicalizationError:
-        return False, "An envelope in the log is not canonicalisable."
-    if chain and chain.get("head") != head:
-        return False, "Every link holds, but the last envelope is not the head the receipt names."
-    if chain and chain.get("length") != len(log):
-        return (
-            False,
-            f"The receipt names {chain.get('length')} envelopes; the log holds {len(log)}.",
+        hashes = [commit(dict(e)) for e in entries]
+    except _CANON_ERRORS:
+        return False, "an envelope is not canonicalisable"
+    for i in range(1, len(entries)):
+        if entries[i].get("prev_hash") != hashes[i - 1]:
+            return False, f"envelope {i} does not link to envelope {i - 1}"
+
+    if len(entries) < 2 or hashes[-2] != meta.get("chain_head"):
+        return False, "the envelope before the last is not the signed chain head"
+    problem = _agree_problem(receipt, payload, meta, entries[-1])
+    if meta.get("receipt_version") != RECEIPT_VERSION:
+        if problem is None and partial:
+            return (
+                True,
+                "0.1 receipt: the tail links to the signed chain head; its start and "
+                "length are not signed, so this proves the tail only",
+            )
+        return False, problem or (
+            "0.1 receipt: the start and length of the chain are not signed; "
+            "verify it as a partial (tail) export"
         )
-    # receipt.chain is not signed; only the signed chain head binds the log to
-    # the arbiter's signature, so without it the chain proves nothing.
-    session = payload.get("session") if payload else None
-    signed_head = session.get("chain_head") if isinstance(session, Mapping) else None
-    if not isinstance(signed_head, str):
+    if problem is not None:
+        return False, problem
+
+    length = meta.get("chain_length")
+    if not _is_int(length):
+        return False, "the signed chain_length is missing"
+    if partial:
+        if len(entries) > length + 1:
+            return False, "the log is longer than the signed chain"
         return (
-            False,
-            "The receipt has no signed chain head, so the log cannot be tied to the signature.",
+            True,
+            f"partial: the last {len(entries)} of {length + 1} envelopes, linked and "
+            "ending in the signed agreement; earlier rounds are not shown",
         )
-    if before_agree is None or signed_head != before_agree:
-        return False, "The signed chain head is not the hash of the envelope before session.agree."
+    if "prev_hash" in entries[0]:
+        return False, "the first envelope has a prev_hash: not genesis"
+    if entries[0].get("type") != "session.open":
+        return False, "the first envelope is not session.open"
+    if hashes[0] != meta.get("genesis_hash"):
+        return False, "the first envelope is not the signed genesis"
+    if len(entries) != length + 1:
+        return False, f"the log holds {len(entries)} envelopes; the signature says {length + 1}"
     return (
         True,
-        f"{len(log)} envelopes, each linked to its predecessor; the last is the head the receipt names.",
+        f"full: {len(entries)} envelopes from the signed genesis to the signed "
+        "agreement, each linked to its predecessor",
     )
+
+
+def _agree_problem(
+    receipt: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    meta: Mapping[str, Any],
+    agree: Mapping[str, Any],
+) -> str | None:
+    """Why the last envelope is not the agreement the arbiter signed, or None."""
+    if agree.get("type") != "session.agree":
+        return "the last envelope is not session.agree"
+    if agree.get("prev_hash") != meta.get("chain_head"):
+        return "session.agree does not follow the signed chain head"
+    body = agree.get("payload")
+    if not isinstance(body, Mapping):
+        return "session.agree has no payload"
+    v02 = meta.get("receipt_version") == RECEIPT_VERSION
+    try:
+        same_terms = _same(body.get("final_terms"), payload.get("final_terms"))
+        same_meta = _same(body.get("session_metadata"), dict(meta))
+        same_sig = _same(body.get("agreement_artifact"), receipt.get("artifact"))
+        sender = agree.get("sender")
+        by_arbiter = isinstance(sender, Mapping) and sender.get("role") == "arbiter"
+        same_arbiter = by_arbiter and _same(sender.get("agent_id"), meta.get("arbiter_agent_id"))
+        same_session = _same(agree.get("session_id"), meta.get("session_id"))
+        same_id = _same(agree.get("message_id"), meta.get("agree_message_id"))
+        same_time = _same(agree.get("timestamp"), meta.get("agreed_at"))
+        same_step = _same(body.get("next_step"), meta.get("next_step"))
+    except _CANON_ERRORS:
+        return "session.agree is not canonicalisable"
+    if not same_terms:
+        return "session.agree carries terms other than the signed terms"
+    if not same_meta:
+        return "session.agree carries metadata other than the signed metadata"
+    if not same_sig:
+        return "session.agree carries a signature other than the receipt's"
+    if not by_arbiter:
+        return "session.agree was not sent by the arbiter"
+    if not same_arbiter:
+        return "session.agree was sent by another arbiter"
+    if not same_session:
+        return "session.agree belongs to another session"
+    if v02:
+        if not same_id:
+            return "session.agree has another message_id than the signed one"
+        if not same_time:
+            return "session.agree has another timestamp than the signed one"
+        if not same_step:
+            return "session.agree has another next_step than the signed one"
+    return None
