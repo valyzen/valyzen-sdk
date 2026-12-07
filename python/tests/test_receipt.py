@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _support import resign
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from valyzen import commit, verify_receipt
@@ -64,29 +65,21 @@ def test_a_key_pinned_by_the_caller_is_trusted() -> None:
     assert not verify_receipt(receipt).ok  # not a Valyzen key by default
 
 
-def chained(n: int) -> list[dict[str, Any]]:
-    log: list[dict[str, Any]] = []
-    for i in range(n):
-        envelope: dict[str, Any] = {"type": f"step.{i}", "message_id": str(i), "payload": {"i": i}}
-        if log:
-            envelope["prev_hash"] = commit(log[-1])
-        log.append(envelope)
-    log[-1]["type"] = "session.agree"
-    return log
+def sandbox() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The live v0.2 receipt and session log from a local gateway (ephemeral key)."""
+    return load("v02/sandbox-receipt.json"), load("v02/sandbox-log.json")
 
 
-def with_chain(receipt: dict[str, Any], log: list[dict[str, Any]]) -> dict[str, Any]:
-    out = copy.deepcopy(receipt)
-    out["chain"] = {"head": commit(log[-1]), "length": len(log), "retention_days": 90}
-    out["signed_payload"]["session"]["chain_head"] = commit(log[-2])
-    return out
+def embedded_key(receipt: dict[str, Any]) -> dict[str, ArbiterKey]:
+    jwk = receipt["jwks"]["keys"][0]
+    return {jwk["kid"]: ArbiterKey(jwk["x"], "the local test arbiter", "test")}
 
 
-def test_a_session_log_that_links_end_to_end_verifies_the_chain() -> None:
-    log = chained(5)
-    receipt = with_chain(load("dev-receipt.json"), log)
-    result = verify_receipt(receipt, log=log)
-    assert check(result, "chain").ok and not check(result, "chain").skipped
+def test_fr_sdk_002_a_whole_v02_session_log_verifies_the_chain_in_full() -> None:
+    receipt, log = sandbox()
+    result = verify_receipt(receipt, log=log, trusted_keys=embedded_key(receipt), allow_test=True)
+    assert result.ok and result.receipt_version == "0.2"
+    assert check(result, "chain").ok and check(result, "chain").detail.startswith("full: 13")
 
 
 # --- validation -----------------------------------------------------------
@@ -153,24 +146,31 @@ def test_headers_other_than_detached_eddsa_with_a_kid_are_refused(header: dict) 
     ("mutate", "expect"),
     [
         (lambda log: log.__setitem__(2, {**log[2], "payload": {"i": 99}}), "does not link"),
-        (lambda log: log.pop(), "head the receipt names"),
+        (lambda log: log.pop(), "not the signed chain head"),
         (lambda log: log.reverse(), "does not link"),
     ],
 )
-def test_an_edited_reordered_or_truncated_log_fails_the_chain(mutate: Any, expect: str) -> None:
-    log = chained(5)
-    receipt = with_chain(load("dev-receipt.json"), log)
+def test_fr_sdk_002_an_edited_reordered_or_truncated_log_fails_the_chain(
+    mutate: Any, expect: str
+) -> None:
+    receipt, log = sandbox()
     mutate(log)
-    result = verify_receipt(receipt, log=log)
+    result = verify_receipt(receipt, log=log, trusted_keys=embedded_key(receipt), allow_test=True)
     assert not check(result, "chain").ok and expect in check(result, "chain").detail
     assert not result.ok
 
 
-def test_a_signed_head_that_is_not_before_agree_fails() -> None:
-    log = chained(5)
-    receipt = with_chain(load("dev-receipt.json"), log)
-    receipt["signed_payload"]["session"]["chain_head"] = commit(log[0])
-    assert "before session.agree" in check(verify_receipt(receipt, log=log), "chain").detail
+@pytest.mark.parametrize("head", ["first", "missing"])
+def test_fr_sdk_002_a_signed_head_other_than_the_envelope_before_agree_fails(head: str) -> None:
+    receipt, log = sandbox()
+    if head == "first":
+        receipt["signed_payload"]["session"]["chain_head"] = commit(log[0])
+    else:
+        del receipt["signed_payload"]["session"]["chain_head"]
+    receipt, log, _ = resign(receipt, log)
+    result = verify_receipt(receipt, log=log, trusted_keys=embedded_key(receipt), allow_test=True)
+    assert check(result, "signature").ok and not result.ok
+    assert "not the signed chain head" in check(result, "chain").detail
 
 
 # --- security -------------------------------------------------------------
@@ -217,14 +217,6 @@ def test_a_test_mode_receipt_is_not_proof_unless_asked() -> None:
     result = verify_receipt(load("dev-receipt.json"))
     assert check(result, "signature").ok and check(result, "signer").ok
     assert not check(result, "mode").ok and not result.ok
-
-
-def test_a_chain_without_a_signed_head_proves_nothing() -> None:
-    log = chained(5)
-    receipt = with_chain(load("dev-receipt.json"), log)
-    del receipt["signed_payload"]["session"]["chain_head"]
-    chain = check(verify_receipt(receipt, log=log, allow_test=True), "chain")
-    assert not chain.ok and "no signed chain head" in chain.detail
 
 
 def test_the_pinned_list_cannot_be_modified_at_runtime() -> None:

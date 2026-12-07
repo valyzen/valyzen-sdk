@@ -8,6 +8,7 @@ pip install valyzen
 export VALYZEN_API_KEY=vz_pk_test_…    # free test key: https://www.valyzen.ai/keys
 valyzen try                            # a sample buyer negotiates the Demo Monitor
 valyzen verify receipt.json            # verify any receipt offline
+valyzen verify r.json --log r.log.json # …and its whole session log (add --partial for a tail)
 ```
 
 ```python
@@ -29,6 +30,13 @@ result = verify_receipt(session.receipt(),   # offline, pinned Valyzen keys
 if result.ok:
     print(result.signed_terms)                # act on the signed terms only
 ```
+
+`result.ok` is true only when the signature verifies, the key is a pinned Valyzen arbiter key
+(a live one unless `allow_test`; a retired one only for receipts signed before it retired),
+the terms are the signed ones, and, given `log=`, the whole chain from the signed genesis
+to the signed agreement holds (`partial=True` accepts a tail and says so). `result.settlement`
+is merchant-reported and not signed, and it never changes `ok`. Details:
+https://github.com/valyzen/valyzen-sdk#what-verified-means
 
 `valyzen.buyer` adds a guard that keeps a private ceiling in your process
 (`Ceiling`) and an LLM buyer over any OpenAI-compatible chat API (`run_buyer`,

@@ -1,0 +1,10 @@
+{
+  "_about": "FR-SDK-001: the pinned arbiter keys, which python/src/valyzen/keys.py and js/src/keys.ts must both equal (each suite checks). Prod moved AWS accounts on 2026-11-25 and its keys were re-created; the old Production-account keys stay for receipts signed before the move.",
+  "keys": [
+    {"kid": "ed25519-28dbcfef3eb77202", "x": "xbfOLZLp1vhsCpEnVlC9bXVbbQV-esffE0Y4BCR391Y", "label": "the Valyzen arbiter", "mode": "live", "retired_at": null},
+    {"kid": "ed25519-779a790e0b53210b", "x": "BiXZSmi3hwsiTWMbopIO4yeKDnnokb6LyvwbKst0Gg8", "label": "the Valyzen arbiter", "mode": "test", "retired_at": null},
+    {"kid": "ed25519-2f3286feb69fb953", "x": "Er_WT_nxhGzA8212gQp8dCBwvQRC4TmT1s8n185Znyg", "label": "the Valyzen development arbiter", "mode": "test", "retired_at": null},
+    {"kid": "ed25519-28860223a6941457", "x": "wd270_PgIwLChz_kk9_wHgG26cb70_muCjnbN8WrkeE", "label": "the Valyzen arbiter", "mode": "live", "retired_at": "2026-11-25T00:00:00Z"},
+    {"kid": "ed25519-0190292b036517a6", "x": "4xj3LRerKGkc3sRyYORRE3mJRiyNIEePDEp25XMfkjE", "label": "the Valyzen arbiter", "mode": "test", "retired_at": "2026-11-25T00:00:00Z"}
+  ]
+}

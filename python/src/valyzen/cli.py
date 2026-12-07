@@ -2,7 +2,7 @@
 
 export VALYZEN_API_KEY=vz_pk_test_…     # www.valyzen.ai/keys
 valyzen try                             # negotiate the Demo Monitor, verify, link
-valyzen verify receipt.json [--log log.json]
+valyzen verify receipt.json [--log log.json] [--partial]
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -34,6 +35,24 @@ DEMO_SKU = "DEMO-MONITOR-27"
 MAX_MOVES = 12
 
 Out = Callable[[str], None]
+
+
+def _escape(c: str) -> str:
+    n = ord(c)
+    return f"\\x{n:02x}" if n < 0x100 else f"\\u{n:04x}" if n < 0x10000 else f"\\U{n:08x}"
+
+
+def _unsafe(c: str) -> bool:
+    # C0, DEL and C1 controls (0x9b is a one-byte CSI); format characters (Cf: bidi
+    # overrides as in Trojan Source, zero-width characters, BOM, tag characters);
+    # line and paragraph separators (Zl, Zp). Receipt and gateway text is untrusted.
+    n = ord(c)
+    return n < 0x20 or 0x7F <= n <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp")
+
+
+def safe(text: str) -> str:
+    """``text`` with every control, format and separator character escaped (FR-SDK-003)."""
+    return "".join(_escape(c) if _unsafe(c) else c for c in text)
 
 
 def money(minor: int | None, currency: str = "USD") -> str:
@@ -131,6 +150,15 @@ def report(v: Verification, receipt: dict[str, Any], out: Out) -> None:
     for check in v.checks:
         mark = "–" if check.skipped else ("✓" if check.ok else "✗")
         out(f"  {mark} {labels.get(check.id, check.id):<18}{check.detail}")
+    if v.receipt_version:
+        out(f"  – {'receipt version':<18}{v.receipt_version}")
+    if v.settlement is not None:
+        out(
+            f"  – {'settlement':<18}merchant-reported, not covered by the signature: "
+            f"{v.settlement.get('shown') or _fields(v.settlement['data'])}"
+        )
+    for note in v.notes:
+        out(f"  – {'note':<18}{note}")
     out("")
     if v.ok:
         test = " TEST MODE: sandbox, not a real purchase." if v.signer.mode == "test" else ""
@@ -139,6 +167,27 @@ def report(v: Verification, receipt: dict[str, Any], out: Out) -> None:
         out("No agreement, so nothing was signed.")
     else:
         out("NOT verified. Do not act on these terms.")
+
+
+def _fields(data: Any) -> str:
+    """Merchant-reported fields as ``key=value`` text (made terminal-safe by ``main``)."""
+    if not isinstance(data, dict):
+        return json.dumps(data, ensure_ascii=False)
+    return ", ".join(
+        f"{k}={v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
+        for k, v in data.items()
+    )
+
+
+def _session_log(session: Session, out: Out) -> list[Any] | None:
+    """The whole session log: ``GET /v1/sessions/{id}`` carries it (FR-SDK-004)."""
+    try:
+        view = session.refresh()
+    except GatewayClientError as exc:
+        out(f"Could not fetch the session log ({exc.status} {exc.code}): the chain is not checked.")
+        return None
+    log = view.get("log")
+    return log if isinstance(log, list) else None
 
 
 def cmd_try(args: argparse.Namespace, out: Out) -> int:
@@ -185,12 +234,26 @@ def cmd_try(args: argparse.Namespace, out: Out) -> int:
         )
     else:
         out(f"Session {session.session_id} ended: {receipt.get('state')}")
-    v = verify_receipt(receipt, allow_test=True)  # the sandbox only signs test receipts
+    signed = receipt.get("signed_payload")
+    log = _session_log(session, out) if isinstance(signed, dict) else None
+    version = (signed or {}).get("session", {}).get("receipt_version") if signed else None
+    # A 0.1 receipt signs no chain start or length, so only a tail can be proven.
+    partial = log is not None and version != "0.2"
+    if partial:
+        out("This gateway signs receipt 0.1: the chain is checked as a tail.")
+    # The sandbox only signs test receipts.
+    v = verify_receipt(receipt, log=log, allow_test=True, partial=partial)
     report(v, receipt, out)
 
     if args.save:
-        Path(args.save).write_text(json.dumps(receipt, indent=2) + "\n")
-        out(f"Receipt saved to {args.save}  ·  valyzen verify {args.save}")
+        saved = Path(args.save)
+        saved.write_text(json.dumps(receipt, indent=2) + "\n")
+        command = f"valyzen verify --allow-test {saved}"
+        if log is not None:
+            log_path = saved.with_name(f"{saved.stem}.log.json")
+            log_path.write_text(json.dumps(log, indent=2) + "\n")
+            command += f" --log {log_path}" + (" --partial" if partial else "")
+        out(f"Receipt saved to {saved}  ·  {command}")
     if receipt.get("state") == "agreed":
         out("")
         out("Check it in your browser (the receipt stays in the link, never sent to a server):")
@@ -202,8 +265,8 @@ def cmd_verify(args: argparse.Namespace, out: Out) -> int:
     try:
         receipt = json.loads(Path(args.receipt).read_text())
         log = json.loads(Path(args.log).read_text()) if args.log else None
-    except (OSError, ValueError) as exc:
-        out(f"Cannot read input: {exc}")
+    except (OSError, ValueError, RecursionError) as exc:
+        out(f"Cannot read input: {type(exc).__name__}: {str(exc)[:200]}")
         return 2
     if not isinstance(receipt, dict):
         out("A receipt is a JSON object.")
@@ -212,7 +275,7 @@ def cmd_verify(args: argparse.Namespace, out: Out) -> int:
         out("The log must be a JSON array of envelopes.")
         return 2
     out(f"Receipt for session {receipt.get('session_id')}: {receipt.get('state')}")
-    v = verify_receipt(receipt, log=log, allow_test=args.allow_test)
+    v = verify_receipt(receipt, log=log, allow_test=args.allow_test, partial=args.partial)
     report(v, receipt, out)
     return 0 if v.ok else 1
 
@@ -241,11 +304,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accept test-mode (sandbox) receipts; they prove nothing to a third party",
     )
+    v.add_argument(
+        "--partial",
+        action="store_true",
+        help="the log is a tail export: check it ends in the signed agreement, not that it "
+        "starts at the signed genesis (needed for 0.1 receipts)",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None, out: Out = print) -> int:
     args = build_parser().parse_args(argv)
+    raw = out
+
+    def out(line: str) -> None:  # every line can carry receipt or gateway text
+        raw(safe(line))
+
     try:
         if args.command == "try":
             return cmd_try(args, out)
@@ -261,6 +335,9 @@ def main(argv: Sequence[str] | None = None, out: Out = print) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:  # never a traceback: say what failed, nothing more
+        out(f"Unexpected error: {type(exc).__name__}: {str(exc)[:200]}")
+        return 1
 
 
 if __name__ == "__main__":
